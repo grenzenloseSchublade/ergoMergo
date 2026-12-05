@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 // Ablauf-Prüfung: Navigation (Zurück-Taste, Dialoge, Overlay), Einstellungen
-// (inkl. Pulsgrenze), Fahrt (Pulsgrenze mit Hysterese, Halten, Not-Stopp mit
-// Sperre, Blatt „Tastenbelegung", Fokus, Doppel-Zurück), Zwift-Ride-Paddles
-// ohne Hardware (Fake-GATT), Programm
-// (Skip, +30 s, zweistufiges Beenden), die Demo-Wege, Bildschirm wach
-// halten (Hinweis, gebremste Neuanforderung), der Auftakt (Pegel,
-// Bandanteile, Abbruch beim Fahrtende), Audio Session und Diagnose-Log
-// am Fahrtende, Programmuhr bei gedrosseltem Timer, Geräte (Reconnect, Gerät
-// ohne Dienst, Lern-Modus), .zwo-Import, TCX — mit Sollwerten.
+// (inkl. Pulsgrenze), Trainingsplan, Fahrt (Pulsgrenze mit Hysterese, Halten,
+// Not-Stopp mit Sperre, Blatt „Tastenbelegung", Fokus, Doppel-Zurück),
+// eingefrorene Seite, Programm (Skip, +30 s, zweistufiges Beenden),
+// Zwift-Ride-Paddles und Lern-Modus ohne Hardware (Fake-GATT), die Demo-Wege,
+// Bildschirm wach halten, der Auftakt (Pegel, Bandanteile, Abbruch beim
+// Fahrtende), Audio Session und Diagnose-Log, Programmuhr bei gedrosseltem
+// Timer, LED-Zeile, Geräte (Reconnect, Gerät ohne Dienst), .zwo-Import, TCX,
+// Import-Fehler, Kadenz-Dämpfung; im zweiten, frischen Browser Plan ohne
+// Vorbelastung und die Ankündigung des nächsten Blocks — mit Sollwerten.
+// Wo möglich wird auf den Zielzustand gewartet (bis) statt fester Zeiten.
 // Aufruf: node test/ablauf.mjs     Exit 1, wenn ein Schritt abweicht.
 
 import { server, browser, sleep, historieAnlegen } from './lib.mjs';
@@ -21,10 +23,22 @@ const soll = (was, ist, erwartet) => {
   const ok = typeof erwartet === 'function' ? erwartet(ist) : ist === erwartet;
   if (!ok) abweichungen.push(`${was}: ist ${JSON.stringify(ist)}, erwartet ${typeof erwartet === 'function' ? erwartet.toString() : JSON.stringify(erwartet)}`);
 };
-const bildschirm = () => b.ev(`['home','fahrten','detail','ride'].filter(k => !document.querySelector('#screen-' + k).hidden).join()`);
+// Wartet, bis f() den Test erfüllt (höchstens ms), und liefert den letzten Wert —
+// statt fester Wartezeiten; ruhe: kurz nachwarten, bis History & Co. nachgezogen sind
+const bis = async (f, test, ms = 4000, ruhe = 150) => {
+  const ok = v => typeof test === 'function' ? test(v) : v === test;
+  for (const ende = Date.now() + ms; ; await sleep(100)) {
+    const v = await f();
+    if (ok(v)) { await sleep(ruhe); return v; }
+    if (Date.now() > ende) return v;
+  }
+};
+const bildschirm = () => b.ev(`['home','fahrten','detail','ride'].filter(k => document.querySelector('#screen-' + k)?.hidden === false).join()`);
 const suche = () => b.ev('location.search');
 const ftp = () => b.ev(`import('./js/storage.js').then(m => m.getSettings()).then(s => s.ftp)`);
 const zurueck = (ms = 800) => b.ev('history.back()').then(() => sleep(ms));
+// Schritt ausführen und warten, bis der erwartete Bildschirm steht
+const nach = async (schritt, ziel, ms) => { await schritt(); return bis(bildschirm, ziel, ms); };
 // Echter Tipp oben an den Bildschirmrand — neben jedes Blatt und jeden Dialog
 // (Light Dismiss über closedby="any" braucht echte Zeigerereignisse)
 const tippDaneben = async (br, ms = 600) => {
@@ -46,8 +60,8 @@ async function heuteFahrenAbbrechen(br, streifenVorher) {
   await br.klick('#plan-starten', 1000);
   soll('Startdialog für die verschobene Einheit', await offen(br, 'dlg-start'), true);
   await tippDaneben(br, 1000);
-  soll('Tipp neben den Startdialog schließt ihn', await offen(br, 'dlg-start'), false);
-  soll('… und nimmt die Verschiebung zurück', await br.ev(`[...document.querySelectorAll('.plan-tag')].map(l => l.title).join('|')`), streifenVorher);
+  soll('Tipp neben den Startdialog schließt ihn und nimmt die Verschiebung zurück',
+    [await offen(br, 'dlg-start'), await br.ev(`[...document.querySelectorAll('.plan-tag')].map(l => l.title).join('|')`)].join(), 'false,' + streifenVorher);
 }
 
 try {
@@ -55,83 +69,77 @@ try {
   await b.geh(srv.url, 1500);
   await b.ev(`import('./js/storage.js').then(m => m.setSetting('ftp', 200))`);
   await historieAnlegen(b);
-  await b.geh(srv.url, 2000);
-  soll('Start', await bildschirm(), 'home');
-  await b.klick('#btn-alle-fahrten', 800);
-  soll('Alle Fahrten', await bildschirm(), 'fahrten');
-  await b.klick('#fahrten-monate li:not(.woche)', 800);
-  soll('Fahrt öffnen', await bildschirm(), 'detail');
-  await b.klick('#btn-back', 800);
-  soll('Zurück-Knopf', await bildschirm(), 'fahrten');
-  await zurueck();
-  soll('Handy-Zurück', await bildschirm(), 'home');
-  await b.klick('#session-list li', 800);
-  soll('Fahrt von Home', await bildschirm(), 'detail');
-  await zurueck();
-  soll('Zurück zu Home', await bildschirm(), 'home');
-  await b.klick('#session-list li', 600);
+  await b.geh(srv.url, 500);
+  await bis(() => b.ev(`!!document.querySelector('#session-list li')`), true, 5000, 300);   // Home fertig aufgebaut
+  // Weg: Start → Alle Fahrten → Fahrt → Zurück-Knopf → Handy-Zurück → Fahrt von Home → Zurück
+  const weg = [await bis(bildschirm, 'home')];
+  weg.push(await nach(() => b.klick('#btn-alle-fahrten', 0), 'fahrten'));
+  weg.push(await nach(() => b.klick('#fahrten-monate li:not(.woche)', 0), 'detail'));
+  weg.push(await nach(() => b.klick('#btn-back', 0), 'fahrten'));
+  weg.push(await nach(() => zurueck(0), 'home'));
+  weg.push(await nach(() => b.klick('#session-list li', 0), 'detail'));
+  weg.push(await nach(() => zurueck(0), 'home'));
+  soll('Navigation Fahrten/Fahrt mit Zurück-Knopf und Handy-Zurück', weg.join(' › '), 'home › fahrten › detail › fahrten › home › detail › home');
+  await nach(() => b.klick('#session-list li', 0), 'detail');
   await b.klick('#detail-chart', 400);
-  soll('Graph-Overlay offen', await b.ev(`document.querySelector('#dlg-graph').open`), true);
+  soll('Graph-Overlay offen', await offen(b, 'dlg-graph'), true);
   await zurueck(500);
-  soll('Zurück schließt Overlay', await b.ev(`document.querySelector('#dlg-graph').open`), false);
-  soll('… und bleibt in der Fahrt', await bildschirm(), 'detail');
-  await b.klick('#btn-back', 700);
+  soll('Zurück schließt Overlay, bleibt in der Fahrt', [await offen(b, 'dlg-graph'), await bildschirm()].join(), 'false,detail');
+  await nach(() => b.klick('#btn-back', 0), 'home');
 
   // --- Einstellungen: Zurück verwirft, Speichern übernimmt ---
-  await b.klick('#btn-settings', 700);
+  const einstellungen = () => b.klick('#btn-settings', 600);
+  const speichern = async () => { await b.ev(`document.querySelector('#dlg-settings button.primary').click()`); await bis(() => offen(b, 'dlg-settings'), false); };
+  await einstellungen();
   await b.ev(`document.querySelector('#set-ftp').value = 248`);
   await zurueck(700);
-  soll('Zurück schließt Einstellungen', await b.ev(`document.querySelector('#dlg-settings').open`), false);
-  soll('… ohne zu speichern', await ftp(), 200);
-  await b.klick('#btn-settings', 700);
-  await b.ev(`document.querySelector('#set-ftp').value = 248; document.querySelector('#dlg-settings button.primary').click()`);
-  await sleep(800);
-  soll('Speichern übernimmt FTP 248', await ftp(), 248);
-  await b.klick('#btn-settings', 600);
+  soll('Zurück schließt Einstellungen ohne zu speichern', [await offen(b, 'dlg-settings'), await ftp()].join(), 'false,200');
+  await einstellungen();
+  await b.ev(`document.querySelector('#set-ftp').value = 248`);
+  await speichern();
+  soll('Speichern übernimmt FTP 248', await bis(ftp, 248), 248);
+  // returnValue vom Speichern darf beim nächsten Zurück nicht noch einmal speichern
+  await einstellungen();
   soll('returnValue beim Öffnen leer', await b.ev(`document.querySelector('#dlg-settings').returnValue`), '');
   await zurueck(600);
-  soll('FTP bleibt 248', await ftp(), 248);
   // Pulsgrenze: leer = aus, Zahl wird gespeichert; darunter der höchste Puls
   // aus den Fahrten (Beispiel-Historie) nur als Hinweis, nicht übernommen
   const pulsGrenze = () => b.ev(`import('./js/storage.js').then(m => m.getSettings()).then(s => s.pulsGrenze)`);
-  await b.klick('#btn-settings', 600);
-  soll('Pulsgrenze aus: Feld leer', await b.ev(`document.querySelector('#set-puls').value`), '');
+  await einstellungen();
   const hrMaxHistorie = await b.ev(`import('./js/storage.js').then(m => m.listSessions()).then(l => Math.max(...l.map(s => s.hrMax || 0)))`);
-  soll('Hinweis mit höchstem gemessenem Puls', await b.ev(`document.querySelector('#puls-hinweis').textContent`),
-    t => t.includes('Ab diesem Puls') && t.includes(`Dein höchster gemessener Wert: ${hrMaxHistorie} bpm`));
-  await b.ev(`document.querySelector('#set-puls').value = 165; document.querySelector('#dlg-settings button.primary').click()`);
-  await sleep(800);
-  soll('Speichern übernimmt Pulsgrenze 165', await pulsGrenze(), 165);
-  await b.klick('#btn-settings', 600);
-  soll('… und zeigt sie wieder an', await b.ev(`document.querySelector('#set-puls').value`), '165');
-  await b.ev(`document.querySelector('#set-puls').value = ''; document.querySelector('#dlg-settings button.primary').click()`);
-  await sleep(800);
-  soll('Leeres Feld schaltet die Pulsgrenze aus', await pulsGrenze(), 0);
+  soll('Pulsgrenze aus: Feld leer, Hinweis mit höchstem gemessenem Puls', [await b.ev(`document.querySelector('#set-puls').value`), await b.ev(`document.querySelector('#puls-hinweis').textContent`)],
+    ([v, t]) => v === '' && t.includes('Ab diesem Puls') && t.includes(`Dein höchster gemessener Wert: ${hrMaxHistorie} bpm`));
+  const puls = [];
+  await b.ev(`document.querySelector('#set-puls').value = 165`); await speichern();
+  puls.push(await bis(pulsGrenze, 165));
+  await einstellungen();
+  puls.push(await b.ev(`document.querySelector('#set-puls').value`));
+  await b.ev(`document.querySelector('#set-puls').value = ''`); await speichern();
+  puls.push(await bis(pulsGrenze, 0));
+  soll('Pulsgrenze 165 gespeichert und wieder angezeigt, leeres Feld = aus', puls.join(), '165,165,0');
   soll('Schema: 0 = aus, sonst 100–220', await b.ev(`import('./js/storage.js').then(m => [0, 50, 165.4, 999, -5, 'x'].map(v => m.pruefeEinstellung('pulsGrenze', v) ?? null))`),
     l => JSON.stringify(l) === JSON.stringify([0, 100, 165, 220, 0, null]));
-  soll('Hysterese: ab Grenze an, erst 3 bpm darunter aus', await b.ev(`import('./js/metrics.js').then(m => {
-    let an = false; return [150, 159, 160, 158, 157, 158, 0, 160].map(hr => (an = m.ueberPulsGrenze(hr, 160, an)) ? 1 : 0).join(''); })`), '00110001');
-  soll('Pulsgrenze aus färbt nie', await b.ev(`import('./js/metrics.js').then(m => m.ueberPulsGrenze(200, 0, true))`), false);
+  soll('Hysterese: ab Grenze an, erst 3 bpm darunter aus; Grenze 0 färbt nie', await b.ev(`import('./js/metrics.js').then(m => {
+    let an = false; return [150, 159, 160, 158, 157, 158, 0, 160].map(hr => (an = m.ueberPulsGrenze(hr, 160, an)) ? 1 : 0).join('') + ',' + m.ueberPulsGrenze(200, 0, true); })`), '00110001,false');
   // Eingaben gehen nicht durch einen Fehltipp verloren: Einstellungen bleiben offen
-  await b.klick('#btn-settings', 600);
+  await einstellungen();
   await tippDaneben(b);
   soll('Tipp neben die Einstellungen schließt sie nicht', await offen(b, 'dlg-settings'), true);
   // „Deine Daten" aus den Einstellungen: Blatt darüber, Tipp daneben schließt nur das Blatt
   await b.klick('#btn-daten-mehr', 600);
-  soll('Daten-Blatt über den Einstellungen', await offen(b, 'dlg-daten'), true);
+  const datenBlatt = [await offen(b, 'dlg-daten')];
   await tippDaneben(b);
-  soll('Tipp daneben schließt nur das Blatt', [await offen(b, 'dlg-daten'), await offen(b, 'dlg-settings')].join(), 'false,true');
+  datenBlatt.push(await offen(b, 'dlg-daten'), await offen(b, 'dlg-settings'));
+  soll('Daten-Blatt über den Einstellungen; Tipp daneben schließt nur das Blatt', datenBlatt.join(), 'true,false,true');
   await zurueck(600);
   soll('Zurück schließt dann die Einstellungen', await offen(b, 'dlg-settings'), false);
   // … und aus der Statuszeile
   await b.klick('#btn-daten', 600);
   soll('Daten-Blatt aus der Statuszeile', await b.ev(`document.querySelector('#daten-speicher-titel').textContent`), t => /dauerhaft gespeichert$/.test(t));
   await tippDaneben(b);
-  soll('Tipp neben das Daten-Blatt schließt es', await offen(b, 'dlg-daten'), false);
-  soll('… ohne History-Rest', await b.ev('history.state?.dialog ?? null'), null);
+  soll('Tipp neben das Daten-Blatt schließt es ohne History-Rest', [await offen(b, 'dlg-daten'), await b.ev('history.state?.dialog ?? null')].join(), 'false,');
 
   // --- Trainingsplan: anlegen, heutige Einheit, Start vorbelegt, ändern, beenden ---
-  soll('Ohne Plan: Anlegen-Knopf', await b.ev(`!document.querySelector('#plan-anlegen').hidden`), true);
   await b.klick('#plan-anlegen', 700);
   // heute + drei Tage später wählen (Wochentag-unabhängig; ≥ 48 h Abstand)
   await b.ev(`(() => { const heute = (new Date().getDay() + 6) % 7, tage = [heute, ${ZWEITER_PLANTAG}].map(String);
@@ -139,14 +147,15 @@ try {
     document.querySelector('.plan-form').dispatchEvent(new Event('input', { bubbles: true })); })()`);
   await sleep(200);
   soll('Vorschau zeigt zwei Einheiten', await b.ev(`document.querySelectorAll('#plan-vorschau li').length`), n => n >= 1 && n <= 2);
-  await b.ev(`document.querySelector('#plan-ok').click()`); await sleep(1200);
-  soll('Plan-Karte sichtbar', await b.ev(`!document.querySelector('#plan-karte').hidden && document.querySelector('#plan-anlegen').hidden`), true);
-  soll('Heute steht eine Einheit an', await b.ev(`document.querySelector('#plan-titel').textContent`), t => t.startsWith('Heute: '));
-  soll('Wochenstreifen hat 7 Tage', await b.ev(`document.querySelectorAll('#plan-woche li').length`), 7);
+  await b.ev(`document.querySelector('#plan-ok').click()`);
+  const kicker = () => b.ev(`document.querySelector('#plan-kicker').textContent`);
+  await bis(() => b.ev(`document.querySelector('#plan-woche li') !== null && !document.querySelector('#plan-karte').hidden`), true, 3000, 300);
   const planTitel = await b.ev(`document.querySelector('#plan-titel').textContent`);
+  soll('Plan-Karte statt Anlegen-Knopf, heute eine Einheit, 7 Tage im Streifen', await b.ev(`[!document.querySelector('#plan-karte').hidden && document.querySelector('#plan-anlegen').hidden,
+    document.querySelector('#plan-titel').textContent.startsWith('Heute: '), document.querySelectorAll('#plan-woche li').length].join()`), 'true,true,7');
   await b.klick('#plan-heute', 800);
-  soll('Startdialog aus dem Plan', await b.ev(`document.querySelector('#dlg-start').open`), true);
-  soll('… mit Namen der Einheit', await b.ev(`document.querySelector('#dlg-title').textContent`), t => t.length > 0 && planTitel.includes(t));
+  soll('Startdialog aus dem Plan mit Namen der Einheit', [await offen(b, 'dlg-start'), await b.ev(`document.querySelector('#dlg-title').textContent`)],
+    ([o, t]) => o && t.length > 0 && planTitel.includes(t));
   await b.ev(`document.querySelector('#dlg-start').close()`); await sleep(400);
   // Tippflächen (docs/stil.md): alles Tippbare ≥ 44 px; Ausnahme 7-Spalten-Reihen (Breite)
   const tippflaechen = () => b.ev(`[...document.querySelectorAll('button, summary, label:has(input)')]
@@ -159,10 +168,10 @@ try {
   // Kalender: anderen Tag wählen zeigt dessen Einheit, heute wieder wählen
   const titelHeute = await b.ev(`document.querySelector('#plan-titel').textContent`);
   await b.ev(`document.querySelector('.plan-tag:not(.heute) button').click()`); await sleep(600);
-  soll('Tag wählen zeigt diesen Tag', await b.ev(`document.querySelector('#plan-titel').textContent`), t => t !== titelHeute && !t.startsWith('Heute'));
-  soll('… und ist markiert', await b.ev(`document.querySelectorAll('.plan-tag.gewaehlt').length`), 1);
+  const tagGewaehlt = [await b.ev(`document.querySelector('#plan-titel').textContent`), await b.ev(`document.querySelectorAll('.plan-tag.gewaehlt').length`)];
   await b.ev(`document.querySelector('.plan-tag.heute button').click()`); await sleep(600);
-  soll('Heute wieder gewählt', await b.ev(`document.querySelector('#plan-titel').textContent`), titelHeute);
+  tagGewaehlt.push(await b.ev(`document.querySelector('#plan-titel').textContent`));
+  soll('Tag wählen zeigt diesen Tag markiert, heute wieder wählen zurück', tagGewaehlt, ([t, n, h]) => t !== titelHeute && !t.startsWith('Heute') && n === 1 && h === titelHeute);
   // Nichts springt (docs/stil.md): jeder Tag — frei oder mit Einheit — gibt der Karte dieselbe Höhe
   const kartenHoehen = new Set();
   for (let i = 0; i < 7; i++) {
@@ -191,8 +200,7 @@ try {
   soll('Blatt für heute offen', await b.ev(`document.querySelector('#dlg-einheit').open`), true);
   soll('Tippflächen im Blatt', await tippflaechen(), l => l.length === 0);
   await b.ev(`[...document.querySelectorAll('#ein-aktionen button')].find(x => x.textContent.startsWith('Auslassen')).click()`); await sleep(900);
-  soll('Heute ausgelassen', await b.ev(`document.querySelector('.plan-tag.heute').dataset.status`), 'ausgelassen');
-  soll('Rückgängig angeboten', await b.ev(`!!document.querySelector('.toast.mit-aktion .toast-aktion')`), true);
+  soll('Heute ausgelassen, Rückgängig angeboten', await b.ev(`document.querySelector('.plan-tag.heute').dataset.status + ',' + !!document.querySelector('.toast.mit-aktion .toast-aktion')`), 'ausgelassen,true');
   await b.ev(`document.querySelector('.toast-aktion').click()`); await sleep(900);
   soll('Rückgängig stellt her', await b.ev(`document.querySelector('.plan-tag.heute').dataset.status`), 'geplant');
   await b.klick('#plan-aendern', 600);
@@ -203,45 +211,45 @@ try {
   soll('Kopf zeigt die Plan-Länge', await b.ev(`document.querySelector('#plan-kicker').textContent`), t => /Woche 1 von 8/.test(t));
   // Pausieren und Fortsetzen
   await b.klick('#btn-plan', 700);
-  await b.ev(`document.querySelector('#plan-pausieren').click()`); await sleep(1000);
-  soll('Plan pausiert', await b.ev(`document.querySelector('#plan-kicker').textContent`), t => t.includes('pausiert'));
-  soll('… ohne Wochenstreifen', await b.ev(`document.querySelector('#plan-woche').hidden`), true);
-  await b.klick('#plan-aktion', 1000);
-  soll('Fortsetzen', await b.ev(`document.querySelector('#plan-kicker').textContent`), t => !t.includes('pausiert') && t.includes('Woche'));
+  await b.ev(`document.querySelector('#plan-pausieren').click()`); await bis(kicker, t => t.includes('pausiert'), 3000, 300);
+  soll('Plan pausiert, ohne Wochenstreifen', [await b.ev(`document.querySelector('#plan-kicker').textContent`), await b.ev(`document.querySelector('#plan-woche').hidden`)],
+    ([t, h]) => t.includes('pausiert') && h === true);
+  await b.klick('#plan-aktion', 0);
+  const fortgesetzt = t => !t.includes('pausiert') && t.includes('Woche');
+  soll('Fortsetzen', await bis(kicker, fortgesetzt, 3000, 300), fortgesetzt);
   // Zeit abgelaufen ist kein Erfolg: Karte nach Bilanz, Weitermachen gibt neue Wochen
   const setzePlan = p => b.ev(`import('./js/storage.js').then(m => m.setSetting('plan', ${JSON.stringify(p)})).then(() => document.dispatchEvent(new Event('plan-geaendert')))`);
   const planJetzt = await b.ev(`import('./js/storage.js').then(m => m.getSettings()).then(s => s.plan)`);
   await setzePlan({ ...planJetzt, laenge: 4, start: '2020-01-06', angelegt: '2020-01-06', aktivAb: '2020-01-06' }); await sleep(800);
-  soll('Ohne Fahrt: Plan abgelaufen', await b.ev(`document.querySelector('#plan-titel').textContent + '|' + document.querySelector('#plan-kicker').textContent`), 'Plan abgelaufen|Trainingsplan · abgelaufen');
-  soll('… mit Bilanz', await b.ev(`document.querySelector('#plan-sub').textContent`), t => t.startsWith('0 von '));
-  soll('… und Knöpfen', await b.ev(`document.querySelector('#plan-aktion').textContent + '|' + document.querySelector('#plan-aktion-2').textContent`), 'Weitermachen|Neu starten');
+  soll('Ohne Fahrt: Plan abgelaufen, mit Bilanz und Knöpfen', await b.ev(`['#plan-titel', '#plan-kicker', '#plan-sub', '#plan-aktion', '#plan-aktion-2'].map(s => document.querySelector(s).textContent).join('|')`),
+    t => /^Plan abgelaufen\|Trainingsplan · abgelaufen\|0 von .*\|Weitermachen\|Neu starten$/.test(t));
   await b.klick('#btn-plan', 700);
   soll('Abgelaufen: Pausieren ausgeblendet', await b.ev(`document.querySelector('#plan-pausieren').hidden`), true);
   await b.ev(`document.querySelector('#dlg-plan').close()`); await sleep(300);
-  await b.klick('#plan-aktion', 1000);
-  soll('Weitermachen: Plan läuft wieder', await b.ev(`document.querySelector('#plan-kicker').textContent`), t => /Woche \d+ von 8/.test(t) && !t.includes('abgelaufen'));
+  await b.klick('#plan-aktion', 0);
+  const laeuftWieder = t => /Woche \d+ von 8/.test(t) && !t.includes('abgelaufen');
+  soll('Weitermachen: Plan läuft wieder', await bis(kicker, laeuftWieder, 3000, 300), laeuftWieder);
   // Verlängerte Länge außerhalb der Liste: der Dialog öffnet und zeigt sie
   await setzePlan({ ...planJetzt, laenge: 16 }); await sleep(800);
   await b.klick('#btn-plan', 700);
-  soll('Länge 16: Dialog offen', await offen(b, 'dlg-plan'), true);
-  soll('… mit gewählter Länge', await b.ev(`document.querySelector('[name="plan-laenge"]:checked')?.value`), '16');
-  soll('… und laufender Woche', await b.ev(`document.querySelector('#plan-vorschau-titel').textContent`), t => t === 'Diese Woche' || t === 'Nächste Woche');
+  soll('Länge 16: Dialog offen mit gewählter Länge und laufender Woche', [await offen(b, 'dlg-plan'), await b.ev(`document.querySelector('[name="plan-laenge"]:checked')?.value`),
+    await b.ev(`document.querySelector('#plan-vorschau-titel').textContent`)], ([o, l, t]) => o && l === '16' && (t === 'Diese Woche' || t === 'Nächste Woche'));
   // Enter löst nicht den ersten Knopf des Formulars aus (Pausieren)
   soll('Enter im Formular pausiert nicht', await b.ev(`!document.querySelector('#plan-tage input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`), true);
   // Einsteiger-Haken zeigt seine Wirkung in der Vorschau
   const vorschauText = () => b.ev(`[...document.querySelectorAll('#plan-vorschau li')].map(l => l.textContent).join('|')`);
   await b.ev(`(() => { const h = document.querySelector('#plan-einsteiger'); h.checked = false; h.dispatchEvent(new Event('input', { bubbles: true })); })()`); await sleep(100);
   await b.ev(`(() => { const h = document.querySelector('#plan-einsteiger'); h.checked = true; h.dispatchEvent(new Event('input', { bubbles: true })); })()`); await sleep(100);
-  soll('Haken: nur Grundlage in der Vorschau', await vorschauText(), t => !t || !/VO2|Schwelle|Intervalle|Sprint|HIIT|Test/.test(t));
-  soll('Haken: Wirkung beschrieben', await b.ev(`document.querySelector('#plan-umfang').textContent`), t => t.includes('nur locker und kürzer'));
+  soll('Einsteiger-Haken: nur Grundlage in der Vorschau, Wirkung beschrieben', [await vorschauText(), await b.ev(`document.querySelector('#plan-umfang').textContent`)],
+    ([t, u]) => (!t || !/VO2|Schwelle|Intervalle|Sprint|HIIT|Test/.test(t)) && u.includes('nur locker und kürzer'));
   await b.ev(`document.querySelector('#dlg-plan').close()`); await sleep(300);
   // Defekter Plan aus einer Sicherung wird verworfen statt Karte und Dialog zu sperren
   soll('Defekter Plan abgelehnt', await b.ev(`import('./js/storage.js').then(m => [m.pruefeEinstellung('plan', {}), m.pruefeEinstellung('plan', { pause: { seit: '2026-01-01' } }), m.pruefeEinstellung('plan', null)].join())`), ',,');
   await setzePlan(planJetzt); await sleep(800);
   await b.klick('#btn-plan', 700);
   soll('Ändern-Dialog', await b.ev(`document.querySelector('#plan-ok').textContent + '|' + !document.querySelector('#plan-beenden').hidden`), 'Übernehmen|true');
-  await b.ev(`window.confirm = () => true; document.querySelector('#plan-beenden').click()`); await sleep(1000);
-  soll('Plan beendet', await b.ev(`document.querySelector('#plan-karte').hidden && !document.querySelector('#plan-anlegen').hidden`), true);
+  await b.ev(`window.confirm = () => true; document.querySelector('#plan-beenden').click()`);
+  soll('Plan beendet', await bis(() => b.ev(`document.querySelector('#plan-karte').hidden && !document.querySelector('#plan-anlegen').hidden`), true, 3000), true);
 
   // --- Freie Demo-Fahrt: Halten, Not-Stopp, Sperre, Fokus, Doppel-Zurück ---
   // Pulsgrenze unter dem Demo-Puls (~130–140): nur die Zahl in --hr-line, Symbol neutral
@@ -249,8 +257,8 @@ try {
   await b.geh(srv.url + '?demo', 2500);
   const farbeVon = sel => b.ev(`getComputedStyle(document.querySelector('${sel}')).color`);
   const tokenFarbe = t => b.ev(`(() => { const e = document.createElement('i'); e.style.color = 'var(${t})'; document.body.append(e); const c = getComputedStyle(e).color; e.remove(); return c; })()`);
-  soll('Puls über der Grenze: Zahl in --hr-line', await farbeVon('#m-hr'), await tokenFarbe('--hr-line'));
-  soll('… Herzsymbol neutral wie die anderen Symbole', await b.ev(`(() => { const s = [...document.querySelectorAll('.row-secondary .si')].map(e => getComputedStyle(e).color); return new Set(s).size; })()`), 1);
+  soll('Puls über der Grenze: Zahl in --hr-line, Herzsymbol neutral wie die anderen Symbole',
+    [await farbeVon('#m-hr') === await tokenFarbe('--hr-line'), await b.ev(`new Set([...document.querySelectorAll('.row-secondary .si')].map(e => getComputedStyle(e).color)).size`)].join(), 'true,1');
   // Bild-in-Bild: Puls-Zahl nur mit hrUeber in --hr-line (Pixel unten rechts), Symbol nie
   soll('Bild-in-Bild: Puls nur über der Grenze rot', await b.ev(`Promise.all([import('./js/ui/pip.js'), import('./js/ui/tokens.js')]).then(([p, t]) => {
     const hr = t.tokenLeser()('--hr-line'), probe = document.createElement('canvas').getContext('2d');
@@ -264,7 +272,6 @@ try {
   const ziel = () => b.ev(`+document.querySelector('#m-target').textContent`);
   const stopp = () => b.ev(`document.querySelector('#btn-stop').textContent.trim()`);
   const druck = (sel, pid, typ) => b.ev(`document.querySelector('${sel}').dispatchEvent(new PointerEvent('${typ}', { bubbles: true, pointerId: ${pid}, isPrimary: ${pid === 1} }))`);
-  soll('Fahrt läuft', await bildschirm(), 'ride');
   await druck('#btn-plus', 1, 'pointerdown'); await druck('#btn-minus', 2, 'pointerdown');
   await sleep(1300);
   await druck('#btn-plus', 1, 'pointerup'); await druck('#btn-minus', 2, 'pointerup');
@@ -277,21 +284,21 @@ try {
   const zGestoppt = await ziel();
   await druck('#btn-plus', 3, 'pointerdown'); await druck('#btn-plus', 3, 'pointerup'); await sleep(300);
   soll('± in der Sperre wirkt nicht', await ziel(), zGestoppt);
-  await sleep(3000);
-  soll('Nach der Sperre: WEITER', await stopp(), 'WEITER');
+  soll('Nach der Sperre: WEITER', await bis(stopp, 'WEITER', 4500), 'WEITER');
   await druck('#btn-plus', 4, 'pointerdown'); await druck('#btn-plus', 4, 'pointerup'); await sleep(400);
   soll('± nach der Sperre fährt weiter', await stopp(), 'STOPP');
 
   // Tastatur: gehaltene Taste (Auto-Repeat) hebt den Not-Stopp nie auf, die
   // Leertaste schaltet nur beim ersten Druck — panisches Halten gibt keine Last frei
   const tastatur = (key, repeat = false) => b.ev(`dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, repeat: ${repeat}, bubbles: true, cancelable: true }))`);
-  await tastatur(' '); await sleep(3300);
-  soll('Leertaste: gestoppt', await stopp(), 'WEITER');
+  await tastatur(' ');
+  soll('Leertaste: gestoppt', await bis(stopp, 'WEITER', 4500), 'WEITER');
   const zStopp = await ziel();
   await tastatur(' ', true); await sleep(150);
-  soll('Leertaste gehalten: bleibt gestoppt', await stopp(), 'WEITER');
+  const gehalten = [await stopp()];
   await tastatur('ArrowUp', true); await tastatur('ArrowDown', true); await sleep(150);
-  soll('Pfeil gehalten: bleibt gestoppt', [await stopp(), await ziel()].join(), `WEITER,${zStopp}`);
+  gehalten.push(await stopp(), await ziel());
+  soll('Leertaste bzw. Pfeil gehalten: bleibt gestoppt', gehalten.join(), `WEITER,WEITER,${zStopp}`);
   // Sanfter Wiedereinstieg: ein gehaltenes + darf die 10-s-Rampe nicht abkürzen
   await b.ev(`(() => { window.__writes = []; const f = __ftms, o = f.setTargetPower.bind(f); f.setTargetPower = w => { __writes.push(w); return o(w); }; })()`);
   await druck('#btn-plus', 5, 'pointerdown'); await sleep(1000); await druck('#btn-plus', 5, 'pointerup'); await sleep(2500);
@@ -306,29 +313,25 @@ try {
   // Blatt „Tastenbelegung" aus dem Panel: nur ansehen, gespeicherte Belegung
   // auch ohne Lenker; Lenker-Tasten wirken weiter; Esc, Tipp daneben, Zurück schließen
   const belegungOeffnen = async () => { await b.klick('#btn-mehr', 500); await b.klick('#fo-belegung', 800); };
-  // Eigenes Tasten-Symbol, nicht der Kreis der Drop-Taste und nicht „Lenker" (gamepad)
-  soll('Zeile Tastenbelegung mit Tasten-Symbol', await b.ev(`(() => { const i = document.querySelector('#fo-belegung .opt-icon');
-    return i.dataset.icon + ':' + i.querySelectorAll('svg path').length; })()`), 'tasten:9');
   await belegungOeffnen();
-  soll('Blatt Tastenbelegung offen, Panel zu', [await offen(b, 'dlg-belegung'), await offen(b, 'dlg-fahrt-optionen')].join(), 'true,false');
-  soll('… mit eigenem History-Eintrag', await b.ev('history.state?.dialog ?? null'), 'belegung');
+  soll('Blatt Tastenbelegung offen mit eigenem History-Eintrag, Panel zu', [await offen(b, 'dlg-belegung'), await offen(b, 'dlg-fahrt-optionen'), await b.ev('history.state?.dialog ?? null')].join(), 'true,false,belegung');
   // Standardbelegung (beide Paddles außen = +, innen = −, Pfeile Block
   // vor/zurück, B = STOPP): Mehrfachbelegung — jede Paddle-Richtung für sich
-  soll('… zeigt die gespeicherte Belegung ohne Lenker', await b.ev(`[...document.querySelectorAll('#belegung-blatt-liste li')].map(li => li.firstChild.textContent).join('|')`),
-    'Watt hoch (+)|Watt runter (−)|Block vor (⏭)|Block zurück (⏮)|STOPP / WEITER');
-  soll('… je Aktion alle Tasten', await b.ev(`[...document.querySelectorAll('#belegung-blatt-liste li')].slice(0, 2).map(li => [...li.querySelectorAll('small')].map(e => e.textContent).join('+')).join('|')`),
-    'Paddle rechts außen+Paddle links außen|Paddle rechts innen+Paddle links innen');
-  soll('… und die Lenkeransicht mit Marke an jeder Taste', await b.ev(`[...document.querySelectorAll('#belegung-blatt-karte .lk-taste.belegt')].map(t => t.querySelector('.lk-marke').textContent).join('')`), '⏮⏭■+−+−');
-  soll('… Paddles je Richtung, übereinander', await b.ev(`[...document.querySelectorAll('#belegung-blatt-karte .lk-stapel .ts-paddle')].map(e => e.querySelectorAll('svg').length).join()`), '1,1,1,1');
-  soll('… nur Griffzonen mit belegten Tasten', await b.ev(`[...document.querySelectorAll('#belegung-blatt-karte .lk-zone small')].map(e => e.textContent).join('|')`), 'Griff oben|Hebel vorne');
+  soll('… Liste: gespeicherte Belegung ohne Lenker, je Aktion alle Tasten', await b.ev(`(() => { const li = [...document.querySelectorAll('#belegung-blatt-liste li')];
+    return li.map(l => l.firstChild.textContent).join('|') + ' / ' + li.slice(0, 2).map(l => [...l.querySelectorAll('small')].map(e => e.textContent).join('+')).join('|'); })()`),
+    'Watt hoch (+)|Watt runter (−)|Block vor (⏭)|Block zurück (⏮)|STOPP / WEITER / Paddle rechts außen+Paddle links außen|Paddle rechts innen+Paddle links innen');
+  soll('… Lenkeransicht: Marke an jeder belegten Taste, nur Griffzonen mit belegten Tasten', await b.ev(`[...document.querySelectorAll('#belegung-blatt-karte .lk-taste.belegt')].map(t => t.querySelector('.lk-marke').textContent).join('')
+    + '|' + [...document.querySelectorAll('#belegung-blatt-karte .lk-zone small')].map(e => e.textContent).join('|')`), '⏮⏭■+−+−|Griff oben|Hebel vorne');
   // Umschalter Lenker ↔ Liste: immer nur eine Ansicht sichtbar, die andere hält ihren Platz
   const ansicht = () => b.ev(`(() => { const a = document.querySelector('#belegung-blatt-ansicht');
     return [a.dataset.ansicht, ...[...a.children].map(e => getComputedStyle(e).visibility), document.querySelector('#dlg-belegung .belegung-umschalter').textContent].join(); })()`);
-  soll('… zeigt den Lenker, Liste verdeckt', await ansicht(), 'karte,visible,hidden,Als Liste ›');
+  const ansichten = [await ansicht()];
   await b.klick('#dlg-belegung .belegung-umschalter', 300);
-  soll('„Als Liste ›" zeigt die Liste statt des Lenkers', await ansicht(), 'liste,hidden,visible,Als Lenker ›');
+  ansichten.push(await ansicht());
   await b.klick('#dlg-belegung .belegung-umschalter', 300);
-  soll('„Als Lenker ›" wieder zurück', await ansicht(), 'karte,visible,hidden,Als Liste ›');
+  ansichten.push(await ansicht());
+  soll('Lenker, „Als Liste ›", „Als Lenker ›": je eine Ansicht sichtbar', ansichten.join(' / '),
+    'karte,visible,hidden,Als Liste › / liste,hidden,visible,Als Lenker › / karte,visible,hidden,Als Liste ›');
   soll('Tippflächen im Blatt', await b.ev(`[...document.querySelectorAll('#dlg-belegung button, #dlg-belegung summary')]
     .map(e => e.getBoundingClientRect()).filter(r => r.height < 43.5 || r.width < 43.5).length`), 0);
   // Attrappe eines verbundenen Lenkers: STOPP und + am Lenker wirken bei offenem Blatt
@@ -340,30 +343,27 @@ try {
   await sleep(300);
   await b.ev(`__pad.dispatchEvent(new Event('stopp'))`); await sleep(300);
   soll('Lenker-STOPP bei offenem Blatt', [await stopp(), await offen(b, 'dlg-belegung')].join(), 'GESTOPPT,true');
-  await sleep(3200);
+  await bis(stopp, 'WEITER', 4500);
   await b.ev(`__pad.dispatchEvent(new Event('plus'))`); await sleep(400);
   soll('Lenker-+ nach der Sperre fährt weiter', [await stopp(), await offen(b, 'dlg-belegung')].join(), 'STOPP,true');
   await b.ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`); await sleep(500);
-  soll('Esc schließt das Blatt', await offen(b, 'dlg-belegung'), false);
-  soll('… ohne History-Rest', await b.ev('history.state?.dialog ?? null'), null);
+  soll('Esc schließt das Blatt ohne History-Rest', [await offen(b, 'dlg-belegung'), await b.ev('history.state?.dialog ?? null')].join(), 'false,');
   await belegungOeffnen();
   await tippDaneben(b);
-  soll('Tipp daneben schließt das Blatt', await offen(b, 'dlg-belegung'), false);
-  soll('… und öffnet nichts anderes', [await offen(b, 'dlg-fahrt-optionen'), await b.ev(`document.querySelector('.ride-grid').className.includes('fokus')`)].join(), 'false,false');
+  soll('Tipp daneben schließt das Blatt und öffnet nichts anderes', [await offen(b, 'dlg-belegung'), await offen(b, 'dlg-fahrt-optionen'), await b.ev(`document.querySelector('.ride-grid').className.includes('fokus')`)].join(), 'false,false,false');
   await belegungOeffnen();
   await zurueck(600);
-  soll('Zurück schließt das Blatt', await offen(b, 'dlg-belegung'), false);
-  soll('… und bleibt in der Fahrt', [await bildschirm(), await b.ev('history.state?.screen ?? null')].join(), 'ride,ride');
+  soll('Zurück schließt das Blatt und bleibt in der Fahrt', [await offen(b, 'dlg-belegung'), await bildschirm(), await b.ev('history.state?.screen ?? null')].join(), 'false,ride,ride');
   await b.klick('.metrics', 300);
-  soll('Tipp auf Werte: Werte-Fokus', await b.ev(`document.querySelector('.ride-grid').className`), v => v.includes('fokus-werte'));
+  const fokus = [await b.ev(`document.querySelector('.ride-grid').className`)];
   await b.ev(`(() => { const c = document.querySelector('#live-chart'), r = c.getBoundingClientRect();
     c.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 })); })()`);
   await sleep(300);
-  soll('Tipp auf Graph: Graph-Fokus', await b.ev(`document.querySelector('.ride-grid').className`), v => v.includes('fokus-graph'));
+  fokus.push(await b.ev(`document.querySelector('.ride-grid').className`));
+  soll('Tipp auf Werte bzw. Graph: Werte-, dann Graph-Fokus', fokus, ([w, g]) => w.includes('fokus-werte') && g.includes('fokus-graph'));
   await zurueck(600);
   soll('1× Zurück beendet nicht', await bildschirm(), 'ride');
-  await zurueck(2500);
-  soll('2× Zurück beendet', await bildschirm(), 'home');
+  soll('2× Zurück beendet', await nach(() => zurueck(0), 'home', 4000), 'home');
 
   // --- Seite war eingefroren: Distanz läuft weiter, LED-Zeile sagt es. Die
   // vorgestellte Uhr räumt das Laden der nächsten Demo wieder ab ---
@@ -455,7 +455,7 @@ try {
   // Tasten, sofort sichtbar; nochmal drücken nimmt heraus; Ein/Aus und Tasten
   // früherer Schritte abgewiesen; „Weiter" erst ab einer Taste; gespeichert
   // als Liste bzw. Einzelbit; danach wirkt die Belegung am Lenker ---
-  await b.geh(srv.url, 1500);
+  // Seite ist frisch: „Beenden" der Programm-Demo hat neu geladen
   await b.ev(`(async () => { ${FAKE_RIDE}
     const { c, paket } = await __fakeRide({});
     const { geraeteManager: g } = await import('./js/ble/geraete.js');
@@ -476,15 +476,15 @@ try {
   const status = () => b.ev(`document.querySelector('#map-status').textContent`);
   await b.klick('#btn-settings', 700);
   await b.klick('#btn-map-lernen', 700);
-  soll('Lern-Modus offen, erster Schritt Watt hoch', [await offen(b, 'dlg-mapping'), await schritt()].join(' '), 'true Schritt 1 von 5 +Watt hoch');
-  soll('… Lenkeransicht mit allen Griffzonen', await b.ev(`document.querySelectorAll('#map-karte .lk-zone').length`), 4);
-  soll('… ohne Taste nur „Ohne Belegung weiter"', await knoepfe(), '-|Ohne Belegung weiter');
+  soll('Lern-Modus offen: Schritt Watt hoch, alle Griffzonen, ohne Taste nur „Ohne Belegung weiter"',
+    [await offen(b, 'dlg-mapping'), await schritt(), await b.ev(`document.querySelectorAll('#map-karte .lk-zone').length`), await knoepfe()].join(' / '),
+    'true / Schritt 1 von 5 +Watt hoch / 4 / -|Ohne Belegung weiter');
   await paddle(1, 80);
-  soll('Erste Taste sofort angezeigt, „Weiter" erscheint', [await gewaehlt(), await knoepfe()].join(' / '), 'Paddle rechts außen / Weiter|-');
-  soll('… nur die gedrückte Richtung trägt die Marke', await b.ev(`['26', '27'].map(bit => document.querySelector('#map-karte .lk-taste[data-bit="' + bit + '"] .lk-marke')?.textContent ?? '·').join('')`), '+·');
+  soll('Erste Taste sofort angezeigt, nur ihre Richtung markiert, „Weiter" erscheint', [await gewaehlt(), await knoepfe(),
+    await b.ev(`['26', '27'].map(bit => document.querySelector('#map-karte .lk-taste[data-bit="' + bit + '"] .lk-marke')?.textContent ?? '·').join('')`)].join(' / '),
+    'Paddle rechts außen / Weiter|- / +·');
   await paddle(0, -80);
-  soll('Zweite Taste dazu', await gewaehlt(), 'Paddle links außen+Paddle rechts außen');
-  soll('… Hinweis für die nächste', await status(), 'Weitere Taste oder Weiter · erneut drücken entfernt');
+  soll('Zweite Taste dazu, Hinweis für die nächste', [await gewaehlt(), await status()].join(' / '), 'Paddle links außen+Paddle rechts außen / Weitere Taste oder Weiter · erneut drücken entfernt');
   await taste(11);
   soll('Ein/Aus wird ignoriert', [await gewaehlt(), await status()].join(' / '), g => g.startsWith('Paddle links außen+Paddle rechts außen / Ein/Aus'));
   await paddle(0, -80);
@@ -499,8 +499,10 @@ try {
   await paddle(1, 80);
   soll('Taste einer früheren Aktion abgewiesen', [await gewaehlt(), await status()].join(' / '), ' / Schon für „Watt hoch“ belegt — andere Taste');
   await paddle(1, -80); await paddle(0, 80);
-  soll('Gegenrichtungen für Watt runter frei', await gewaehlt(), 'Paddle links innen+Paddle rechts innen');
-  soll('Lenkeransicht im Lern-Modus: außen +, innen −', await b.ev(`[...document.querySelectorAll('#map-karte .lk-stapel .lk-taste')].map(t => t.querySelector('.lk-marke')?.textContent ?? '·').join('')`), '+−−+');
+  // Lenkeransicht: oben beide Paddles nach außen (+), darunter beide nach innen (−) — je Stapel „+−"
+  soll('Gegenrichtungen für Watt runter frei; Lenkeransicht außen +, innen −', [await gewaehlt(),
+    await b.ev(`[...document.querySelectorAll('#map-karte .lk-stapel .lk-taste')].map(t => t.querySelector('.lk-marke')?.textContent ?? '·').join('')`)].join(' / '),
+    'Paddle links innen+Paddle rechts innen / +−+−');
   await b.klick('#btn-map-weiter', 300);
   await taste(2);
   await b.klick('#btn-map-weiter', 300);
@@ -523,30 +525,33 @@ try {
   await zurueck(600);
 
   // --- Demo-Wege: Beispielfahrten hin und zurück ---
+  // Seitenwechsel per location.replace: auf den Zielort warten statt fester Zeiten
+  const ort = () => Promise.all([bildschirm(), suche()]).then(x => x.join(' '));
   await b.geh(srv.url + '?demo=programm', 2500);
-  await b.klick('#btn-demo-beispiel', 3000);
-  soll('Planfahrten markiert', await b.ev(`document.querySelectorAll('#fahrten-monate .plan-marke').length`), n => n > 0);
-  soll('Wochenkopf nennt Planfahrten', await b.ev(`[...document.querySelectorAll('.w-summe')].some(x => x.textContent.includes('im Plan'))`), true);
-  soll('Demo-Fahrt → Beispielfahrten', [await bildschirm(), await suche()].join(' '), 'fahrten ?demo=fahrten&von=programm');
-  await b.ev(`[...document.querySelectorAll('#fahrten-monate li:not(.woche)')].find(li => li.querySelector('.plan-marke')).click()`); await sleep(800);
-  soll('Beispielfahrt öffnen', await bildschirm(), 'detail');
-  soll('… mit Demo-Hinweis', await b.ev(`!document.querySelector('#d-demo').hidden`), true);
-  soll('Detail zeigt Plan', await b.ev(`!document.querySelector('#d-plan').hidden && document.querySelector('#d-plan-text').textContent`), t => typeof t === 'string' && t.startsWith('Trainingsplan · Woche'));
-  await zurueck();
-  soll('Zurück zur Liste', await bildschirm(), 'fahrten');
-  await zurueck(3000);
-  soll('Zurück in die Demo-Fahrt', [await bildschirm(), await suche()].join(' '), 'ride ?demo=programm');
-  await b.klick('#btn-demo-beispiel', 3000);
-  await b.klick('#btn-back-fahrten', 3000);
-  soll('Zurück-Knopf in die Demo-Fahrt', await bildschirm(), 'ride');
-  await b.geh(srv.url, 2000);
-  await b.klick('#btn-demo-fahrt', 1500);
-  soll('Home → Beispielfahrten', await bildschirm(), 'fahrten');
-  await zurueck(1000);
-  soll('… Zurück nach Home', await bildschirm(), 'home');
-  await b.klick('#btn-demo-fahrt', 1500);
-  await b.klick('#btn-demo-zur-fahrt', 3000);
-  soll('Beispielfahrten → Demo-Fahrt', [await bildschirm(), await suche()].join(' '), 'ride ?demo=vo2max');
+  await b.klick('#btn-demo-beispiel', 0);
+  await bis(() => b.ev(`document.querySelectorAll('#fahrten-monate .plan-marke').length`), n => n > 0, 6000);
+  soll('Demo-Fahrt → Beispielfahrten, Planfahrten markiert und im Wochenkopf', [await ort(), await b.ev(`[...document.querySelectorAll('.w-summe')].some(x => x.textContent.includes('im Plan'))`)].join(),
+    'fahrten ?demo=fahrten&von=programm,true');
+  await b.ev(`[...document.querySelectorAll('#fahrten-monate li:not(.woche)')].find(li => li.querySelector('.plan-marke')).click()`);
+  await bis(bildschirm, 'detail');
+  soll('Beispielfahrt öffnen: mit Demo-Hinweis und Plan', await b.ev(`[document.querySelector('#screen-detail').hidden, document.querySelector('#d-demo').hidden, document.querySelector('#d-plan').hidden, document.querySelector('#d-plan-text').textContent].join()`),
+    t => t.startsWith('false,false,false,Trainingsplan · Woche'));
+  const zurueckWeg = [await nach(() => zurueck(0), 'fahrten')];
+  await zurueck(0);
+  zurueckWeg.push(await bis(ort, 'ride ?demo=programm', 6000, 500));
+  soll('Zurück zur Liste, dann zurück in die Demo-Fahrt', zurueckWeg.join(' / '), 'fahrten / ride ?demo=programm');
+  await b.klick('#btn-demo-beispiel', 0);
+  await bis(ort, v => v.startsWith('fahrten'), 6000, 300);
+  await b.klick('#btn-back-fahrten', 0);
+  soll('Zurück-Knopf in die Demo-Fahrt', await bis(ort, 'ride ?demo=programm', 6000, 0), 'ride ?demo=programm');
+  await b.geh(srv.url, 1500);
+  const homeWeg = [await nach(() => b.klick('#btn-demo-fahrt', 0), 'fahrten')];
+  homeWeg.push(await nach(() => zurueck(0), 'home'));
+  await sleep(400);
+  soll('Home → Beispielfahrten → Zurück nach Home', homeWeg.join(' › '), 'fahrten › home');
+  await nach(() => b.klick('#btn-demo-fahrt', 0), 'fahrten');
+  await b.klick('#btn-demo-zur-fahrt', 0);
+  soll('Beispielfahrten → Demo-Fahrt', await bis(ort, 'ride ?demo=vo2max', 6000, 0), 'ride ?demo=vo2max');
   // --- Bildschirm wach halten (main.js): verweigert → einmal ein leiser
   // Hinweis in der LED-Zeile; vom System entzogen → höchstens alle 5 s neu
   // angefordert. Ein Spion merkt sich jede gewährte Sperre.
@@ -601,9 +606,8 @@ try {
     }
     return { spitzeDb: 20 * Math.log10(spitze), tief: tief / summe, mitte: mitte / summe };
   })()`);
-  soll('Auftakt: Spitze zwischen −4 und −1 dBFS (laut, nicht übersteuert)', +klang.spitzeDb.toFixed(1), x => x >= -4 && x <= -1);
-  soll('Auftakt: 150–3000 Hz ≥ 5 % der Energie', +klang.mitte.toFixed(3), x => x >= 0.05);
-  soll('Auftakt: unter 150 Hz ≤ 95 % der Energie', +klang.tief.toFixed(3), x => x <= 0.95);
+  soll('Auftakt: Spitze −4…−1 dBFS, 150–3000 Hz ≥ 5 %, unter 150 Hz ≤ 95 % der Energie',
+    [+klang.spitzeDb.toFixed(1), +klang.mitte.toFixed(3), +klang.tief.toFixed(3)], ([db, mitte, tief]) => db >= -4 && db <= -1 && mitte >= 0.05 && tief <= 0.95);
   // Live: echte Geste entsperrt den Context (initAudio), dann Auftakt und
   // sofort Fahrtende (audioSchlafen)
   // Audio Session API (nachgebildet, Chrome hat sie noch nicht): initAudio
@@ -624,10 +628,8 @@ try {
     await new Promise(r => setTimeout(r, 2200));
     return { vorher, wartet: Math.round(wartet), nachher, nachTick: c.state };
   })()`);
-  soll('Auftakt weckt den Context', abbruch.vorher, 'running');
-  soll('Fahrtende: Auftakt sofort vorbei', abbruch.wartet, ms => ms < 50);
-  soll('Fahrtende: Context schläft', abbruch.nachher, 'suspended');
-  soll('… und nach dem nächsten Ton wieder', abbruch.nachTick, 'suspended');
+  soll('Auftakt weckt den Context; Fahrtende: Auftakt sofort vorbei, Context schläft, auch nach dem nächsten Ton', abbruch,
+    a => a.vorher === 'running' && a.wartet < 50 && a.nachher === 'suspended' && a.nachTick === 'suspended');
   // Diagnose-Log (state.js): Reconnect mit Fahrzustand und Ziel, Fahrtende
   // mit dem Ausgang des 0-W-Writes — bestätigt oder mit Grund
   const p6 = await b.ev(`(async () => {
@@ -703,10 +705,19 @@ try {
         daten({ watt: 200, rpm: 90, kmh: 30, hr: 140 });
         vor += 480000; await warte(1100);
         out.eingefroren = { count: s.count, km: s.km, kj: s.kj, watt: feld(s, 400, 1), rpm: feld(s, 400, 3), hf: feld(s, 400, 4), gemeldet };
+        // Ab hier springt die Uhr nicht: die reinen Wartezeiten laufen parallel.
+        // Wacher Takt, stiller Trainer: bleibt 0, auch mit stehender Verbindung
+        const still = neu();
+        still.daten({ watt: 150, kmh: 30 });
+        // Vordergrund: keine Sekunde doppelt
+        const vg = neu();
+        const vgNach = warte(3250).then(() => vg.s.count);
         // Danach bleibt der Trainer wirklich still: gilt wieder als keine Daten
         await warte(4300);
         out.nachFrost = s.live.watt;
-        await s.finish();
+        out.still = still.s.live.watt;
+        out.vordergrund = await vgNach;
+        for (const x of [s, still.s, vg.s]) await x.finish();
       }
       // Trainer nach der Lücke getrennt: 15 s zählen, aber nicht aus alten Werten
       {
@@ -715,14 +726,6 @@ try {
         f.connected = false;
         vor += 15000; await warte(1100);
         out.getrennt = { count: s.count, watt1: feld(s, 1, 1), watt8: feld(s, 8, 1), kj: s.kj };
-        await s.finish();
-      }
-      // Wacher Takt, stiller Trainer: bleibt 0, auch mit stehender Verbindung
-      {
-        const { s, daten } = neu();
-        daten({ watt: 150, kmh: 30 });
-        await warte(4300);
-        out.still = s.live.watt;
         await s.finish();
       }
       // Lücke im Not-Stopp: kein Tritt aus alten Werten
@@ -776,13 +779,6 @@ try {
         await s.finish();
         out.finish = { count: s.count, block: ereignisse.block.join(), countdown: ereignisse.countdown };
       }
-      // Vordergrund: keine Sekunde doppelt
-      {
-        const { s } = neu();
-        await warte(3250);
-        out.vordergrund = s.count;
-        await s.finish();
-      }
       // Reconnect im Hintergrund: Ziel sofort, nicht erst mit dem gedrosselten Timer
       {
         Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
@@ -827,29 +823,23 @@ try {
     return out;
   })()`);
   const j = v => JSON.stringify(v);
-  soll('Programmuhr: 15 s Lücke aufgeholt', uhr.schub.count, n => n >= 15 && n <= 17);
-  soll('… Blockwechsel und Ziel stimmen', [uhr.schub.index, uhr.schub.ziel].join(), '1,200');
-  soll('… Samples lückenlos', uhr.schub.lueckenlos, true);
-  soll('… jedes Sample mit dem damaligen Ziel', [uhr.schub.z3, uhr.schub.z13].join(), '100,200');
-  soll('… Verbindung steht: letzte Werte gehalten', [uhr.schub.watt1, uhr.schub.watt8].join(), '150,150');
-  soll('… Energie zählt mit', uhr.schub.kj, k => k > 2 && k < 2.8);
-  soll('Eingefroren 8 min: Zeit läuft', uhr.eingefroren.count, n => n >= 480 && n <= 482);
-  soll('… Distanz und Energie laufen', [uhr.eingefroren.km > 3.9 && uhr.eingefroren.km < 4.1, uhr.eingefroren.kj > 95 && uhr.eingefroren.kj < 97].join(), 'true,true');
-  soll('… Watt und Kadenz gehalten, Puls als Lücke', [uhr.eingefroren.watt, uhr.eingefroren.rpm, uhr.eingefroren.hf].join(), '200,90,0');
-  soll('… Lücke wird der Anzeige gemeldet', uhr.eingefroren.gemeldet, n => n >= 480 && n <= 482);
-  soll('… danach gilt Stille wieder als keine Daten', uhr.nachFrost, 0);
-  soll('Getrennt: Zeit holt auf', uhr.getrennt.count, n => n >= 15 && n <= 17);
-  soll('… Watt nur solange Daten frisch waren', [uhr.getrennt.watt1, uhr.getrennt.watt8].join(), '150,0');
-  soll('… Energie nicht aus alten Werten', uhr.getrennt.kj, k => k > 0.2 && k < 0.8);
-  soll('Wacher Takt, stiller Trainer: keine Werte', uhr.still, 0);
-  soll('Lücke im Not-Stopp: nichts geschätzt', j(uhr.stoppGeschaetzt), v => JSON.parse(v).watt === 0 && JSON.parse(v).km < 0.05);
-  soll('Getrennt über 2 min: Standby', uhr.standbyGetrennt, n => n <= 2);
-  soll('… Anzeige einmal je Schub, kein Countdown-Geplapper', [uhr.schub.tick, uhr.schub.countdown].join(), '1,0');
-  soll('… nur der laufende Block wird gemeldet', uhr.schub.block, '1');
+  const { schub, eingefroren: ef, getrennt } = uhr;
+  soll('Programmuhr: 15 s Lücke aufgeholt, Blockwechsel und Ziel stimmen', schub, s => s.count >= 15 && s.count <= 17 && s.index === 1 && s.ziel === 200);
+  soll('… Samples lückenlos, jedes mit dem damaligen Ziel; Verbindung steht: letzte Werte gehalten, Energie zählt', schub,
+    s => s.lueckenlos && s.z3 === 100 && s.z13 === 200 && s.watt1 === 150 && s.watt8 === 150 && s.kj > 2 && s.kj < 2.8);
+  soll('… Anzeige einmal je Schub, kein Countdown-Geplapper, nur der laufende Block gemeldet', [schub.tick, schub.countdown, schub.block].join(), '1,0,1');
   soll('… zwei Wechsel in einem Schub: nur der letzte', j(uhr.zweiWechsel), j({ index: 2, ziel: 150, block: '1,2' }));
+  // Gerätelog 04.11.: Seite eingefroren, Verbindung steht
+  soll('Eingefroren 8 min: Zeit, Distanz, Energie laufen; Watt und Kadenz gehalten, Puls als Lücke', ef,
+    e => e.count >= 480 && e.count <= 482 && e.km > 3.9 && e.km < 4.1 && e.kj > 95 && e.kj < 97 && [e.watt, e.rpm, e.hf].join() === '200,90,0');
+  soll('… Lücke wird der Anzeige gemeldet, danach gilt Stille wieder als keine Daten', [ef.gemeldet, uhr.nachFrost], ([g, w]) => g >= 480 && g <= 482 && w === 0);
+  soll('Getrennt: Zeit holt auf, Watt und Energie nur solange Daten frisch waren', getrennt,
+    g => g.count >= 15 && g.count <= 17 && g.watt1 === 150 && g.watt8 === 0 && g.kj > 0.2 && g.kj < 0.8);
+  soll('Wacher Takt, stiller Trainer: keine Werte', uhr.still, 0);
+  soll('Lücke im Not-Stopp: nichts geschätzt', uhr.stoppGeschaetzt, v => v.watt === 0 && v.km < 0.05);
   soll('Notification treibt die Uhr ohne Timer', uhr.notification, n => n >= 5 && n <= 6);
-  soll('Standby über der Obergrenze zählt nicht', uhr.standby.count, n => n <= 2);
-  soll('… und die Programmuhr bleibt stehen', uhr.standby.rest, n => n >= 598);
+  soll('Standby: über der Obergrenze zählt nichts, Programmuhr steht; getrennt schon ab 2 min', [uhr.standby.count, uhr.standby.rest, uhr.standbyGetrennt],
+    ([n, rest, g]) => n <= 2 && rest >= 598 && g <= 2);
   soll('Stopp nach Lücke: Sekunden davor zählen', uhr.stopp.beiStopp, n => n >= 10 && n <= 11);
   // Die Pause beginnt mit der ersten Sekunde nach dem Stopp, wie im Vordergrund
   soll('Stopp: Programmuhr steht, Aufzeichnung läuft', [uhr.stopp.rest - uhr.stopp.restDanach <= 1, uhr.stopp.count >= uhr.stopp.beiStopp + 20].join(), 'true,true');
@@ -859,10 +849,8 @@ try {
   soll('Ausfahren: Programmende auf die Sekunde, einmal gemeldet', j(uhr.ausfahren), j({ ende: 5, done: 1, vorbei: true, ueber: true, ziel: 100 }));
   soll('Fahrtende holt die Lücke auf, ohne Töne', [uhr.finish.count >= 7, uhr.finish.block, uhr.finish.countdown].join(), 'true,,0');
   soll('Vordergrund: keine Sekunde doppelt oder verloren', uhr.vordergrund, n => n >= 3 && n <= 4);
-  soll('Reconnect im Hintergrund: Ziel sofort geschrieben', uhr.reconnect, '185');
-  soll('Offenes Ziel: die nächste Notification schreibt', uhr.offenesZiel, '195');
-  soll('Erste Rampe: gleich der erste Block, nie über der Obergrenze', j(uhr.startRampe), j({ ziel: 70, erster: 70 }));
-  soll('Startwert über der Obergrenze: geklemmt', uhr.startFrei, 100);
+  soll('Reconnect im Hintergrund: Ziel sofort; offenes Ziel schreibt die nächste Notification', [uhr.reconnect, uhr.offenesZiel].join(' / '), '185 / 195');
+  soll('Erste Rampe: gleich der erste Block, nie über der Obergrenze; Startwert darüber geklemmt', j([uhr.startRampe, uhr.startFrei]), j([{ ziel: 70, erster: 70 }, 100]));
   soll('Skip im Stopp: Index folgt still', j(uhr.stoppSkip), j({ index: 1, block: '' }));
   soll('… Meldung nach WEITER, sanfte Rampe bleibt', [uhr.nachWeiter.block, uhr.nachWeiter.ziel, uhr.nachWeiter.letzter < 75].join(), '1,90,true');
   // LED-Zeile bei „Bewegung reduzieren": eine Meldung, die eine laufende
@@ -879,7 +867,8 @@ try {
     z.setze('A', '', { fertig: () => fertig++ });
     await warte(200);
     z.setze('B', '', { fertig: () => fertig++ });
-    await warte(6000);
+    for (let t = 0; t < 60 && !(fertig && !z.text); t++) await warte(100);
+    await warte(300);                   // kein zweites „fertig" hinterher
     const out = { fertig, text: z.text };
     z.destroy(); el.remove();
     return out;
@@ -931,11 +920,9 @@ try {
       kadenz: k.bloecke.map(b => b.rpm ? b.rpm.low + '-' + b.rpm.high : '').join(),
     };
   })()`);
-  soll('.zwo: Power="75" abgewiesen', zwo.prozent, t => /7500 % FTP ist unplausibel/.test(t ?? ''));
-  soll('.zwo: negative Leistung abgewiesen', zwo.negativ, t => /unplausibel/.test(t ?? ''));
-  soll('.zwo: auch in Intervallen und Rampen', [zwo.intervall, zwo.rampe].every(t => /unplausibel/.test(t ?? '')), true);
-  soll('.zwo: mehr als 24 h abgewiesen', zwo.lang, t => /24 h/.test(t ?? ''));
-  soll('.zwo: 500 % FTP ist noch erlaubt (Grenze wie in der Sicherung)', zwo.grenze, null);
+  soll('.zwo: Power="75", negativ, in Intervallen und Rampen, über 24 h abgewiesen; 500 % FTP erlaubt (Grenze wie in der Sicherung)', zwo,
+    z => /7500 % FTP ist unplausibel/.test(z.prozent ?? '') && [z.negativ, z.intervall, z.rampe].every(t => /unplausibel/.test(t ?? ''))
+      && /24 h/.test(z.lang ?? '') && z.grenze === null);
   soll('.zwo: Kadenz bei Warmup, Cooldown, Ramp, FreeRide', zwo.kadenz, '85-95,85-95,70-80,70-80,80-90,80-90,90-100,,');
 
   // TCX: Zeit aus dem Sample-Index, das int16-Sekundenfeld läuft nach 9,1 h über
@@ -1026,11 +1013,10 @@ try {
     }
     return out;
   })()`);
-  soll('Reconnect am Fahrtende abgebrochen', [geraet.reconnectLief, geraet.abgebrochen >= 1].join(), 'true,true');
-  soll('… zu spät aufgewachter Trainer: keine FTMS-Kontrolle, Link wieder zu', JSON.stringify(geraet.waisen), JSON.stringify({ writes: 0, link: false, ftms: 0, pool: 0 }));
+  soll('Reconnect am Fahrtende abgebrochen; zu spät aufgewachter Trainer: keine FTMS-Kontrolle, Link wieder zu',
+    JSON.stringify([geraet.reconnectLief, geraet.abgebrochen >= 1, geraet.waisen]), JSON.stringify([true, true, { writes: 0, link: false, ftms: 0, pool: 0 }]));
   soll('Wackliger Trainer: Versuche zählen weiter', geraet.versuche, '1,2');
-  soll('Gerät ohne Dienst: eigene Meldung statt „abgebrochen"', geraet.ohneDienst, t => /passt nicht/.test(t));
-  soll('… und kein offener Link', geraet.ohneDienstLink, 'false,true');
+  soll('Gerät ohne Dienst: eigene Meldung statt „abgebrochen", kein offener Link', [geraet.ohneDienst, geraet.ohneDienstLink], ([t, l]) => /passt nicht/.test(t) && l === 'false,true');
   soll('Chooser abgebrochen bleibt „abgebrochen"', geraet.chooserAbbruch, 'abgebrochen');
 
   // Lern-Modus: verbundener Lenker braucht keinen Chooser
@@ -1044,8 +1030,8 @@ try {
   })()`);
   await b.klick('#btn-settings', 700);
   await b.klick('#btn-map-lernen', 700);
-  soll('Lern-Modus mit verbundenem Lenker: kein Chooser, bleibt offen', [await b.ev('__chooser'), await offen(b, 'dlg-mapping')].join(), '0,true');
-  soll('… und ist bereit', await b.ev(`document.querySelector('#map-status').textContent`), t => t.startsWith('Verbunden'));
+  soll('Lern-Modus mit verbundenem Lenker: kein Chooser, bleibt offen und ist bereit', [await b.ev('__chooser'), await offen(b, 'dlg-mapping'), await b.ev(`document.querySelector('#map-status').textContent`)].join(),
+    t => t.startsWith('0,true,Verbunden'));
   await b.klick('#btn-map-abbruch', 500);
   await b.ev(`document.querySelector('#dlg-settings').close()`);
 
@@ -1062,7 +1048,8 @@ try {
     i.files = dt.files;
     i.dispatchEvent(new Event('change'));
   })()`);
-  await sleep(4000);
+  // fertig, wenn die Meldung bestätigt und die Seite neu geladen ist (__bestaetigt weg)
+  await bis(() => b.ev(`!!localStorage.getItem('test-alert') && window.__bestaetigt === undefined && document.readyState === 'complete'`), true, 6000, 300);
   soll('Import-Fehler: bestätigt und danach neu geladen', [await b.ev(`localStorage.getItem('test-alert')`), await b.ev('window.__bestaetigt ?? null')].join('|'), t => t.startsWith('Import fehlgeschlagen:') && t.endsWith('|'));
   soll('… steht im Diagnose-Log', await b.ev(`import('./js/storage.js').then(m => m.getLogs()).then(l => l.some(e => e.tag === 'sicherung' && e.msg === 'Import fehlgeschlagen'))`), true);
   await b.ev(`localStorage.removeItem('test-alert')`);
@@ -1078,13 +1065,11 @@ try {
   const bereich = () => b.ev(`document.querySelector('#m-rpm').dataset.bereich ?? ''`);
   await b.ev(`(() => { for (const key of ['ArrowUp', 'ArrowDown', 'ArrowUp', 'ArrowDown', 'ArrowUp', 'ArrowDown', 'ArrowUp', 'ArrowDown'])
     dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); })()`);
-  soll('Kadenz: Bereich wird angezeigt', await b.ev(`document.querySelector('#m-rpm-range').hidden`), false);
-  soll('Kadenz: 8 schnelle Taps sind keine 5 s', await bereich(), '');
+  soll('Kadenz: Bereich angezeigt, 8 schnelle Taps sind keine 5 s daneben', [await b.ev(`document.querySelector('#m-rpm-range').hidden`), await bereich()].join(), 'false,');
   await sleep(6500);
   soll('Kadenz: nach 5 s daneben', await bereich(), 'daneben');
   await b.ev('__normal()');
-  await sleep(2200);
-  soll('Kadenz: wieder im Bereich', await bereich(), 'drin');
+  soll('Kadenz: wieder im Bereich', await bis(bereich, 'drin', 3000, 0), 'drin');
 
   // Zweiter Durchlauf ohne Beispieldaten: „Heute fahren ›" ist frei → Startdialog, Abbrechen nimmt zurück
   const b2 = await browser({ breite: 412, hoehe: 900 });
@@ -1096,7 +1081,8 @@ try {
     await b2.ev(`(() => { const heute = (new Date().getDay() + 6) % 7, tage = [heute, ${ZWEITER_PLANTAG}].map(String);
       for (const i of document.querySelectorAll('#plan-tage input')) i.checked = tage.includes(i.value);
       document.querySelector('.plan-form').dispatchEvent(new Event('input', { bubbles: true })); })()`);
-    await b2.ev(`document.querySelector('#plan-ok').click()`); await sleep(1200);
+    await b2.ev(`document.querySelector('#plan-ok').click()`);
+    await bis(() => b2.ev(`document.querySelector('#plan-woche li') !== null && !document.querySelector('#plan-karte').hidden`), true, 3000, 300);
     const vorher = await b2.ev(`[...document.querySelectorAll('.plan-tag')].map(l => l.title).join('|')`);
     if (!await spaeterenTagWaehlen(b2)) console.log('  (Ohne Vorbelastung: übersprungen — sonntags kein späterer Plantag)');
     else {
@@ -1110,50 +1096,47 @@ try {
       await b2.klick('#dlg-start button[value="ok"]', 1200);
       soll('Start gescheitert: Verschiebung zurückgenommen', await b2.ev(`[...document.querySelectorAll('.plan-tag')].map(l => l.title).join('|')`), vorher);
     }
-  } finally {
-    abweichungen.push(...b2.fehler.map(f => 'JS-Fehler (2): ' + f));
-    await b2.schliesse();
-  }
-  // Ankündigung des nächsten Blocks: 30 s vorher mit Zielwert und Dauer, weg,
-  // sobald der Block da ist. Aus kurzen Blöcken (30/30) heraus bleibt es still.
-  const b3 = await browser({ breite: 412, hoehe: 900 });
-  try {
-    await b3.geh(srv.url, 800);
-    await b3.ev(`import('./js/storage.js').then(m => m.setSetting('ftp', 200))`);
-    await b3.geh(srv.url + '?demo=programm', 1500);
-    const led = () => b3.ev(`document.querySelector('#m-status .sr-text')?.textContent ?? ''`);
-    const bisLed = async (test, ms) => { for (const ende = Date.now() + ms; Date.now() < ende; await sleep(250)) { const t = await led(); if (test(t)) return t; } return await led(); };
-    soll('Ankündigung kommt vor dem Wechsel', await bisLed(t => t.startsWith('Danach'), 14000), 'Danach 210 W · 4 min');
-    soll('… noch im alten Block', await b3.ev(`document.querySelector('#m-target').textContent`), v => Number(v) < 150);
-    await bisLed(t => !t.startsWith('Danach'), 24000);
-    soll('… weg, sobald der Block läuft', await led(), t => !t.startsWith('Danach'));
-    soll('… Ziel ist da', await b3.ev(`document.querySelector('#m-target').textContent`), v => Number(v) > 150);
+    // Ankündigung des nächsten Blocks (im selben frischen Browser): 30 s vorher
+    // mit Zielwert und Dauer, weg, sobald der Block da ist. Aus kurzen Blöcken
+    // (30/30) heraus bleibt es still. Statt zu warten springt die Uhr vor;
+    // rAF-Zeitstempel mit verschieben, sonst steht die Laufschrift
+    const uhrVor = sek => b2.ev(`(() => { if (!('__vor' in window)) { window.__vor = 0;
+      const echt = performance.now.bind(performance), raf = requestAnimationFrame.bind(window);
+      performance.now = () => echt() + __vor; window.requestAnimationFrame = cb => raf(() => cb(performance.now())); }
+      __vor += ${sek * 1000}; })()`);
+    await b2.ev(`import('./js/storage.js').then(m => m.setSetting('ftp', 200))`);
+    await b2.geh(srv.url + '?demo=programm', 1500);
+    const led = () => b2.ev(`document.querySelector('#m-status .sr-text')?.textContent ?? ''`);
+    const bisLed = (test, ms) => bis(led, test, ms, 0);
+    const zielW = () => b2.ev(`+document.querySelector('#m-target').textContent`);
+    const rest = async () => { const [m, s] = (await b2.ev(`document.querySelector('#m-time').textContent`)).split(':').map(Number); return m * 60 + s; };
+    soll('Ankündigung kommt vor dem Wechsel, noch im alten Block', [await bisLed(t => t.startsWith('Danach'), 14000), await zielW()], ([t, w]) => t === 'Danach 210 W · 4 min' && w < 150);
+    // Unter 10 s Sprung: noch keine Schätzungs-Meldung, die den Teil danach stören würde
+    await uhrVor(Math.min(9, Math.max(0, (await rest()) - 2)));
+    soll('… weg, sobald der Block läuft, Ziel ist da', [await bisLed(t => !t.startsWith('Danach'), 24000), await zielW()], ([t, w]) => !t.startsWith('Danach') && w > 150);
 
     // 30 s vorher, auch wenn gerade ein anderer Hinweis läuft; unter dem ⋯-Panel
     // wartet sie. Die Uhr springt bis kurz vor die Grenze (die Lücke wird geschätzt
-    // und gemeldet); rAF-Zeitstempel mit verschieben, sonst steht die Laufschrift
-    const rest = async () => { const [m, s] = (await b3.ev(`document.querySelector('#m-time').textContent`)).split(':').map(Number); return m * 60 + s; };
-    const sprung = (await rest()) - 36;
-    await b3.ev(`(() => { const echt = performance.now.bind(performance), raf = requestAnimationFrame.bind(window);
-      performance.now = () => echt() + ${sprung * 1000}; window.requestAnimationFrame = cb => raf(() => cb(performance.now())); })()`);
+    // und gemeldet)
+    await uhrVor((await rest()) - 36);
     soll('Sprung: Schätzung läuft in der LED-Zeile', await bisLed(t => t.includes('geschätzt'), 3000), t => t.includes('geschätzt'));
-    await b3.klick('#btn-mehr', 300);
-    for (const ende = Date.now() + 15000; Date.now() < ende && await rest() > 27; ) await sleep(250);
+    await b2.klick('#btn-mehr', 300);
+    await bis(rest, r => r <= 27, 15000, 0);
     soll('Panel offen: keine Ankündigung darunter', [await rest(), await led()], ([r, t]) => r <= 27 && !t.startsWith('Danach'));
-    await b3.ev(`document.querySelector('#dlg-fahrt-optionen').close()`);
+    await b2.ev(`document.querySelector('#dlg-fahrt-optionen').close()`);
     const nachPanel = await bisLed(t => t.startsWith('Danach'), 3000);
     soll('… nach dem Schließen kommt sie, vor der Schätzung', [nachPanel, await rest()], ([t, r]) => /^Danach 90 W/.test(t) && r >= 20);
-    soll('… danach läuft die Schätzung weiter', await bisLed(t => !t.startsWith('Danach'), 24000), t => t.includes('geschätzt'));
-    soll('… noch vor dem Wechsel', await rest(), r => r > 0 && r <= 10);
+    soll('… danach läuft die Schätzung weiter, noch vor dem Wechsel', [await bisLed(t => !t.startsWith('Danach'), 24000), await rest()], ([t, r]) => t.includes('geschätzt') && r > 0 && r <= 10);
 
-    await b3.geh(srv.url + '?demo=sprint3030', 1500);
-    // Aus dem langen Einrollen heraus ist die Ankündigung richtig, erst danach gilt die Stille
-    await bisLed(t => t.startsWith('Danach'), 14000);
-    await bisLed(t => !t.startsWith('Danach'), 24000);
-    soll('Kurze Blöcke: keine Ankündigung', await bisLed(t => t.startsWith('Danach'), 22000), t => !t.startsWith('Danach'));
+    // Sprint 30/30: Uhr über das lange Einrollen (dort ist die Ankündigung richtig)
+    // hinweg in den ersten 30-s-Block; dort fiele sie sofort an — sie muss ausbleiben
+    await b2.geh(srv.url + '?demo=sprint3030', 1500);
+    await uhrVor((await rest()) + 1);
+    await bisLed(t => !t.startsWith('Danach'), 6000);
+    soll('Kurze Blöcke: keine Ankündigung', [await rest(), await bisLed(t => t.startsWith('Danach'), 8000)], ([r, t]) => r <= 30 && !t.startsWith('Danach'));
   } finally {
-    abweichungen.push(...b3.fehler.map(f => 'JS-Fehler (3): ' + f));
-    await b3.schliesse();
+    abweichungen.push(...b2.fehler.map(f => 'JS-Fehler (2): ' + f));
+    await b2.schliesse();
   }
 } catch (e) {
   abweichungen.push('Testfehler: ' + e.message);

@@ -20,9 +20,15 @@ const abweichungen = [];
 let schritte = 0;
 const soll = (was, ok, info = '') => { schritte++; if (!ok) abweichungen.push(`${was}${info ? ': ' + info : ''}`); };
 
+const eigene = new URL(srv.url).origin;
+const erlaubt = new Set(ausgelieferteDateien());
+const pfad = url => { const p = decodeURIComponent(new URL(url).pathname).replace(/^\//, ''); return p === '' ? 'index.html' : p; };
+const update = a => pfad(a.url) === 'sw.js' && new URL(a.url).searchParams.has('_');
+
 // Mitschnitt: Seite + angehängter Service Worker
 const anfragen = [];                      // { url, methode, quelle, id, blockiert }
 const nachId = new Map();
+let zuletzt = Date.now();                 // letzte Netz-Aktivität außer Update-Prüfung
 b.hoere(m => {
   if (m.method === 'Target.attachedToTarget') {
     // Fehler zählen nicht: ein Service Worker kann vor der Antwort enden
@@ -34,52 +40,73 @@ b.hoere(m => {
     anfragen.push(a);
     nachId.set((m.sessionId ?? '') + m.params.requestId, a);
   }
+  if (m.method?.startsWith('Network.')) {
+    const a = nachId.get((m.sessionId ?? '') + m.params?.requestId);
+    if (a && !update(a)) zuletzt = Date.now();
+  }
   if (m.method === 'Network.loadingFailed' && m.params.blockedReason) {
     const a = nachId.get((m.sessionId ?? '') + m.params.requestId);
     if (a) a.blockiert = m.params.blockedReason;
   }
 });
 await b.cdp('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
-// Update-Prüfung im Test beschleunigen: 10 min → 1 s (sonst nicht messbar)
+// Update-Prüfung im Test beschleunigen: 10 min → 0,5 s (sonst nicht messbar)
 await b.cdp('Page.addScriptToEvaluateOnNewDocument', { source: `
   const si = window.setInterval;
-  window.setInterval = (f, ms, ...a) => si(f, ms === 600000 ? 1000 : ms, ...a);` });
+  window.setInterval = (f, ms, ...a) => si(f, ms === 600000 ? 500 : ms, ...a);` });
 
-const eigene = new URL(srv.url).origin;
-const erlaubt = new Set(ausgelieferteDateien());
-const pfad = url => { const p = decodeURIComponent(new URL(url).pathname).replace(/^\//, ''); return p === '' ? 'index.html' : p; };
-const update = a => pfad(a.url) === 'sw.js' && new URL(a.url).searchParams.has('_');
+// Abfragen statt fester Pausen: Bedingung in der Seite, dann Netz-Ruhe
+const bis = (was, ausdruck, frist = 15000) => b.warte(ausdruck, frist, was);
+const ruhe = async (ms = 500, frist = 15000) => {
+  const start = Date.now();
+  while (Date.now() - Math.max(zuletzt, start) < ms) {
+    if (Date.now() - start > frist) throw new Error(`keine Netz-Ruhe nach ${frist / 1000} s`);
+    await sleep(100);
+  }
+};
+const laden = async (url, bedingung = 'true', ms) => {
+  await b.lade(url, bedingung, url);
+  await ruhe(ms);
+};
+const offen = sel => `document.querySelector('${sel}')?.hidden === false`;
 
 try {
   // --- Abläufe ---
-  await b.geh(srv.url, 3000);                                   // Erststart: SW installiert den App-Shell
+  // Erststart: der Service Worker installiert den App-Shell
+  await laden(srv.url, `navigator.serviceWorker.getRegistration().then(r => !!r?.active)`);
   await b.ev(`import('./js/storage.js').then(m => m.setSetting('ftp', 220))`);
   await historieAnlegen(b);
-  await b.geh(srv.url, 2500);
-  await b.klick('#plan-anlegen', 700);
-  await b.ev(`document.querySelector('#plan-ok').click()`); await sleep(1000);
-  await b.klick('#btn-settings', 700);
+  await laden(srv.url, offen('#plan-anlegen'));
+  await b.klick('#plan-anlegen', 0);
+  await bis('Plan-Dialog', `document.querySelector('#dlg-plan')?.open`); await ruhe();
+  await b.klick('#plan-ok', 0);
+  await bis('Plan angelegt', `document.querySelector('#dlg-plan')?.open === false`); await ruhe();
+  await b.klick('#btn-settings', 0);
+  await bis('Einstellungen', `document.querySelector('#dlg-settings')?.open`); await ruhe();
   await b.ev(`import('./js/backup.js').then(m => m.exportiereAlles())`);
-  await b.ev(`document.querySelector('#dlg-settings').close()`); await sleep(400);
-  await b.geh(srv.url + '?demo=programm', 4000);
-  await b.klick('#btn-skip', 500); await b.klick('#btn-stop', 3500); await b.klick('#btn-stop', 500);
-  await b.klick('#btn-end', 300); await b.klick('#btn-end', 2500);
-  await b.geh(srv.url + '?demo=fahrten', 2500);
-  await b.klick('#fahrten-monate li:not(.woche)', 900);
-  await b.klick('#btn-tcx', 500);
-  await b.geh(srv.url + 'docs/stil.html', 2500);
+  await b.ev(`document.querySelector('#dlg-settings').close()`); await ruhe();
+  // Stopp ohne Weiter: das hinge nur an der 3-s-Sperre, Netz-Pfade hat es keine
+  await laden(srv.url + '?demo=programm', `${offen('#screen-ride')} && ${offen('#btn-skip')}`);
+  await b.klick('#btn-skip', 300); await b.klick('#btn-stop', 300);
+  await b.klick('#btn-end', 0); await b.klick('#btn-end', 0);
+  await bis('Fahrt beendet', `document.querySelector('#screen-ride')?.hidden`); await ruhe();
+  await laden(srv.url + '?demo=fahrten', `document.querySelector('#fahrten-monate li:not(.woche)')`);
+  await b.klick('#fahrten-monate li:not(.woche)', 0);
+  await bis('Detail', offen('#screen-detail')); await ruhe();
+  await b.klick('#btn-tcx', 0); await ruhe();
+  await laden(srv.url + 'docs/stil.html');
 
   // --- Leerlauf: Update-Prüfung kommt (beschleunigt) regelmäßig, sonst nichts ---
-  await b.geh(srv.url, 2000);
+  await laden(srv.url, offen('#screen-home'), 1000);
   const vorLeerlauf = anfragen.length;
-  await sleep(5000);
+  await sleep(2500);
   const leerlauf = anfragen.slice(vorLeerlauf);
   soll('Leerlauf: Update-Prüfung läuft', leerlauf.filter(update).length >= 3, `${leerlauf.filter(update).length}× sw.js`);
   soll('Leerlauf: sonst keine Anfrage', leerlauf.every(update), leerlauf.filter(a => !update(a)).map(a => a.url).join(', '));
-  // --- Während der Fahrt: keine Update-Prüfung ---
-  await b.geh(srv.url + '?demo', 3000);
+  // --- Während der Fahrt: keine Update-Prüfung (5 Takte lang) ---
+  await laden(srv.url + '?demo', offen('#screen-ride'));
   const vorFahrt = anfragen.length;
-  await sleep(5000);
+  await sleep(2500);
   const fahrt = anfragen.slice(vorFahrt);
   soll('Fahrt: keine Update-Prüfung', !fahrt.some(update), `${fahrt.filter(update).length}× sw.js`);
 
@@ -94,21 +121,25 @@ try {
 
   // --- CSP-03: fremde Server sind gesperrt ---
   const vorCsp = anfragen.length, vorCspFehler = b.fehler.length;
+  const ziele = ['https://example.org/x', 'https://example.org/b', 'wss://example.org/w', 'https://example.org/p.png'];
   await b.ev(`(async () => {
     try { await fetch('https://example.org/x'); } catch {}
     navigator.sendBeacon('https://example.org/b', 'daten');
     try { new WebSocket('wss://example.org/w'); } catch {}
-    const i = new Image(); i.src = 'https://example.org/p.png';
-    await new Promise(r => setTimeout(r, 1500)); })()`);
-  await sleep(500);
-  const versuche = anfragen.slice(vorCsp).filter(a => new URL(a.url).hostname === 'example.org');
-  soll('CSP-03 nichts an fremde Server durchgelassen', versuche.every(a => a.blockiert), versuche.map(a => `${a.url} ${a.blockiert ?? 'GESENDET'}`).join(', '));
+    const i = new Image(); i.src = 'https://example.org/p.png'; })()`);
+  // Warten, bis alle vier gemeldet und alle Versuche beendet sind (höchstens 5 s)
+  const cspMeldungen = () => b.fehler.slice(vorCspFehler).filter(f => f.includes('CSP-Verstoß'));
+  const versuche = () => anfragen.slice(vorCsp).filter(a => new URL(a.url).hostname === 'example.org');
+  for (const ende = Date.now() + 5000; Date.now() < ende; await sleep(100))
+    if (ziele.every(z => cspMeldungen().some(f => f.includes(z))) && versuche().every(a => a.blockiert)) break;
+  await sleep(200);   // Nachzügler eines durchgelassenen Versuchs
+  soll('CSP-03 nichts an fremde Server durchgelassen', versuche().every(a => a.blockiert), versuche().map(a => `${a.url} ${a.blockiert ?? 'GESENDET'}`).join(', '));
   // Nur die Meldungen dieses Versuchs: ein CSP-Verstoß aus den Abläufen davor
   // bleibt in b.fehler und lässt den Test scheitern
   const diese = b.fehler.splice(vorCspFehler);
   const csp = diese.filter(f => f.includes('CSP-Verstoß'));
-  for (const ziel of ['https://example.org/x', 'https://example.org/b', 'wss://example.org/w', 'https://example.org/p.png'])
-    soll(`CSP-03 Versuch gemeldet: ${ziel}`, csp.some(f => f.includes(ziel)), `gemeldet: ${csp.join(' | ')}`);
+  const ungemeldet = ziele.filter(z => !csp.some(f => f.includes(z)));
+  soll('CSP-03 alle vier Versuche gemeldet (fetch, Beacon, WebSocket, Bild)', !ungemeldet.length, `fehlt: ${ungemeldet.join(', ')}; gemeldet: ${csp.join(' | ')}`);
   b.fehler.push(...diese.filter(f => !f.includes('CSP-Verstoß')));
 
   // --- STO-01/02: Speicher-Inventar ---
@@ -117,10 +148,12 @@ try {
   const speicher = await b.ev(`(async () => ({
     local: Object.keys(localStorage), session: Object.keys(sessionStorage),
     dbs: (await indexedDB.databases()).map(d => d.name), caches: await caches.keys() }))()`);
-  soll('STO-02 localStorage nur dokumentierte Schlüssel', speicher.local.every(k => /^(uiState|rubrik-.+|seed-.+)$/.test(k)), speicher.local.join(', '));
-  soll('STO-02 sessionStorage nur dokumentierte Schlüssel', speicher.session.every(k => /^driftReload$/.test(k)), speicher.session.join(', '));
-  soll('STO-02 nur die Datenbank ergomergo', JSON.stringify(speicher.dbs) === '["ergomergo"]', speicher.dbs.join(', '));
-  soll('STO-02 nur eigene Offline-Speicher', speicher.caches.every(k => /^ergomergo-v[\d.]+$/.test(k)), speicher.caches.join(', '));
+  const fremdeSpeicher = [
+    ...speicher.local.filter(k => !/^(uiState|rubrik-.+|seed-.+)$/.test(k)).map(k => 'localStorage ' + k),
+    ...speicher.session.filter(k => !/^driftReload$/.test(k)).map(k => 'sessionStorage ' + k),
+    ...(JSON.stringify(speicher.dbs) === '["ergomergo"]' ? [] : ['Datenbanken ' + speicher.dbs.join(', ')]),
+    ...speicher.caches.filter(k => !/^ergomergo-v[\d.]+$/.test(k)).map(k => 'Cache ' + k)];
+  soll('STO-02 Speicher nur wie dokumentiert', !fremdeSpeicher.length, fremdeSpeicher.join('; '));
 
   if (PROTOKOLL) {
     const zaehl = new Map();

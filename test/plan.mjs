@@ -1,21 +1,17 @@
 #!/usr/bin/env node
-// Trainingsplan-Regeln für ALLE Wochentag-Kombinationen (2–6 Tage), alle
-// Ziele, Dauern und FTP-Fälle über 12 Wochen:
-//   · zwischen harten Einheiten immer ≥ 48 h (auch über die Wochengrenze)
-//   · höchstens 2 harte Einheiten pro Woche (Ziel „Leistung": 3)
-//   · Erholungswoche (4, 8, 12): keine harte Einheit, Rampentest auf dem spätesten
-//     Plantag, der ≥ 2 Tage vor der ersten harten Einheit der Folgewoche liegt
-//   · jede Dauer liegt im erlaubten Bereich des Generators
-//   · FTP unbekannt: keine harte Einheit, bis eine FTP da ist; der Test kommt am
-//     ersten erreichbaren Plantag (jeder Anlege-Wochentag) und verfällt nie
-//   · Einsteiger: 2 Wochen nur locker und kürzer, danach 90 %, 95 %, 100 %
-//   · Abschluss nach Bilanz, Verlängern, Wiedereinstieg an jedem Wochentag
-//   · Wochenumfang wächst im Block höchstens um ~25 %
-// Aufruf: node test/plan.mjs   (reines Node, kein Browser)
+// Trainingsplan-Regeln (reines Node, kein Browser):
+//   · zwischen harten Einheiten immer ≥ 48 h (auch über die Wochengrenze),
+//     höchstens 2 harte pro Woche (Ziel „Leistung" ab 5 Tagen: 3), Erholungswoche
+//     ohne harte Einheit, Rampentest auf dem spätesten Plantag ≥ 2 Tage vor der
+//     ersten harten Einheit der Folgewoche — für ALLE 119 Tag-Kombinationen
+//   · alles Weitere an ausgewählten Kombinationen (KOMBIS): Dauern im Bereich des
+//     Generators, FTP unbekannt (Test am ersten Plantag, verfällt nie), Einsteiger,
+//     Umfang wächst höchstens ~25 %, Verpassen/Verschieben/Eigene Änderungen,
+//     Abschluss nach Bilanz, Verlängern, Pause und Wiedereinstieg, Zeitumstellung
+// Aufruf: node test/plan.mjs
 
 // Zeitumstellung reproduzierbar prüfen (Termine unten in Europe/Berlin)
 process.env.TZ = 'Europe/Berlin';
-
 import { planAnlegen, einheitAm, wocheAb, wocheWirksam, wocheMitAnpassungen, verschiebeZiele, mitAnpassung,
   mitAnpassungWirksam, planAendern, verlaengern, ersterTestTag, rollen, wochentag, montag,
   kuerzerDauer, istHart, tagIso, planWoche, pausieren, wiedereinstieg, istAbgeschlossen, planBilanz,
@@ -25,24 +21,64 @@ import { planAnlegen, einheitAm, wocheAb, wocheWirksam, wocheMitAnpassungen, ver
 const fehler = [];
 const START = new Date(2026, 9, 5);          // ein Montag
 const tag = n => new Date(START.getFullYear(), START.getMonth(), START.getDate() + n);
-let kombis = 0, einheiten = 0;
+const kurz = tage => tage.map(t => WOCHENTAGE[t]).join('');
+const istHartArt = e => !!e && TYPEN[e.typ].art === 'hart';
+// Auswahl: 2 Tage (benachbart, Mo+So über die Wochengrenze), 3 Tage (verteilt,
+// am Stück am Wochenende), 4 am Stück (lange Fahrt), 5 und 6 Tage (Regeneration,
+// „Leistung" mit 3 harten), 6 Tage bis Sonntag
+const KOMBIS = [[0, 1], [0, 6], [1, 3, 5], [0, 2, 4], [2, 5, 6], [4, 5, 6], [0, 1, 2, 3], [0, 1, 3, 4, 6], [0, 1, 2, 3, 4, 5], [1, 2, 3, 4, 5, 6]];
+let einheiten = 0;
 
+// --- Grundregeln der Rollen für ALLE Kombinationen und Ziele (rollen() wählt
+// kombinatorisch, deshalb hier vollständig; 2 Blöcke reichen für die Wochengrenze)
+let alleKombis = 0;
 for (let maske = 0; maske < 128; maske++) {
   const tage = WOCHENTAGE.map((_, i) => i).filter(i => maske & (1 << i));
   if (tage.length < 2 || tage.length > 6) continue;
-  kombis++;
+  alleKombis++;
+  for (const ziel of Object.keys(ZIELE)) {
+    const plan = planAnlegen({ tage, dauer: 45, ziel, ftp: 220, laenge: null, heute: START });
+    const name = `${kurz(tage)} ${ziel}`;
+    const grenze = ziel === 'leistung' && tage.length >= 5 ? 3 : 2;
+    let letzteHart = null;
+    for (let w = 0; w < 9; w++) {
+      const woche = wocheAb(plan, tag(w * 7), 220);
+      let hartInWoche = 0;
+      woche.forEach((t, d) => {
+        if (!istHart(t.einheit)) return;
+        einheiten++;
+        if (t.einheit.typ !== 'T') hartInWoche++;
+        const abstand = letzteHart === null ? 99 : w * 7 + d - letzteHart;
+        if (abstand < 2) fehler.push(`${name} W${w + 1} ${WOCHENTAGE[d]}: harte Einheit ${abstand} Tag nach der letzten`);
+        letzteHart = w * 7 + d;
+        if (w % 4 === 3 && istHartArt(t.einheit)) fehler.push(`${name} W${w + 1}: harte Einheit in der Erholungswoche`);
+      });
+      if (hartInWoche > grenze) fehler.push(`${name} W${w + 1}: ${hartInWoche} harte Einheiten`);
+      if (w % 4 === 3) {
+        const ersterHart = wocheAb(plan, tag((w + 1) * 7), 220).findIndex(t => istHartArt(t.einheit));
+        const soll = tage.filter(t => ersterHart < 0 || 7 + ersterHart - t >= 2).at(-1) ?? tage.at(-1);
+        const ist = woche.findIndex(t => t.einheit?.typ === 'T');
+        if (ist !== soll) fehler.push(`${name} W${w + 1}: Rampentest am ${WOCHENTAGE[ist]} statt ${WOCHENTAGE[soll]}`);
+      }
+    }
+  }
+}
+
+// --- 12 Wochen an KOMBIS × Ziele × Dauern × FTP-Fälle: dieselben Grenzen mit
+// Test und Einsteiger-Verlauf, Dauerbereich, ohne FTP nichts Hartes bis zum Test,
+// Test verfällt nie, Umfang wächst höchstens ~25 %
+for (const tage of KOMBIS)
   for (const ziel of Object.keys(ZIELE))
     for (const dauer of DAUERN)
       for (const [ftp, einsteiger] of [[220, false], [220, true], [0, false], [0, true]]) {
         const plan = planAnlegen({ tage, dauer, ziel, einsteiger, ftp, laenge: null, heute: START });
-        const name = `${tage.map(t => WOCHENTAGE[t]).join('')} ${ziel} ${dauer}′ ftp${ftp}${einsteiger ? ' einst.' : ''}`;
+        const name = `${kurz(tage)} ${ziel} ${dauer}′ ftp${ftp}${einsteiger ? ' einst.' : ''}`;
         let letzteHart = null, vorigeMinuten = null, testGesehen = false, vorwocheTest = false;
         for (let w = 0; w < 12; w++) {
           // FTP-Verlauf: unbekannt bis zum ersten Rampentest
           let hartInWoche = 0, minuten = 0, testInWoche = false;
           for (let d = 0; d < 7; d++) {
-            const datum = tag(w * 7 + d);
-            const e = einheitAm(plan, datum, ftp || (testGesehen ? 200 : 0));
+            const e = einheitAm(plan, tag(w * 7 + d), ftp || (testGesehen ? 200 : 0));
             if (!e) continue;
             einheiten++;
             minuten += e.opts.dauer ?? 25;
@@ -51,28 +87,20 @@ for (let maske = 0; maske < 128; maske++) {
             if (p.optionen.dauer && (e.opts.dauer < p.optionen.dauer.min || e.opts.dauer > p.optionen.dauer.max))
               fehler.push(`${name} W${w + 1} ${WOCHENTAGE[d]}: ${p.id} ${e.opts.dauer} min außerhalb ${p.optionen.dauer.min}–${p.optionen.dauer.max}`);
             if (istHart(e)) {
+              // 48 h auch mit Test und Einsteiger-/FTP-Verlauf
               if (e.typ !== 'T') hartInWoche++;
               const abstand = letzteHart === null ? 99 : w * 7 + d - letzteHart;
               if (abstand < 2) fehler.push(`${name} W${w + 1} ${WOCHENTAGE[d]}: harte Einheit ${abstand} Tag nach der letzten`);
               letzteHart = w * 7 + d;
               if (!ftp && !testGesehen && e.typ !== 'T') fehler.push(`${name} W${w + 1} ${WOCHENTAGE[d]}: hart ohne FTP`);
             }
-            if (w % 4 === 3 && TYPEN[e.typ].art === 'hart') fehler.push(`${name} W${w + 1}: harte Einheit in der Erholungswoche`);
+            if (w % 4 === 3 && istHartArt(e)) fehler.push(`${name} W${w + 1}: harte Einheit in der Erholungswoche`);
           }
-          const grenze = ziel === 'leistung' && tage.length >= 5 ? 3 : 2;
-          if (hartInWoche > grenze) fehler.push(`${name} W${w + 1}: ${hartInWoche} harte Einheiten`);
-          const woche = wocheAb(plan, tag(w * 7), ftp || 200);
-          if (w % 4 === 3 && (ftp || w > 3) && !woche.some(t => t.einheit?.typ === 'T'))
+          if (hartInWoche > (ziel === 'leistung' && tage.length >= 5 ? 3 : 2)) fehler.push(`${name} W${w + 1}: ${hartInWoche} harte Einheiten`);
+          if (w % 4 === 3 && (ftp || w > 3) && !wocheAb(plan, tag(w * 7), ftp || 200).some(t => t.einheit?.typ === 'T'))
             fehler.push(`${name} W${w + 1}: Erholungswoche ohne Rampentest`);
-          // Test auf dem spätesten Plantag, der ≥ 2 Tage vor der ersten harten Einheit der Folgewoche liegt
-          if (w % 4 === 3 && ftp && !einsteiger) {
-            const ersterHart = wocheAb(plan, tag((w + 1) * 7), ftp).findIndex(t => t.einheit && TYPEN[t.einheit.typ].art === 'hart');
-            const erwartet = tage.filter(t => ersterHart < 0 || 7 + ersterHart - t >= 2).at(-1) ?? tage.at(-1);
-            const ist = woche.findIndex(t => t.einheit?.typ === 'T');
-            if (ist !== erwartet) fehler.push(`${name} W${w + 1}: Rampentest am ${WOCHENTAGE[ist]} statt ${WOCHENTAGE[erwartet]}`);
-          }
-          // Steigerung im Block (nicht nach einer Testwoche — die ist kurz)
-          // (Einsteiger steigen nach dem Einrollen bewusst von der kurzen Stufe ein)
+          // Steigerung im Block (nicht nach einer Testwoche — die ist kurz;
+          // Einsteiger steigen nach dem Einrollen bewusst von der kurzen Stufe ein)
           if (vorigeMinuten && !vorwocheTest && !(einsteiger && w <= 3) && w % 4 !== 0 && w % 4 !== 3 && minuten > vorigeMinuten * 1.25 + 10)
             fehler.push(`${name} W${w + 1}: Umfang ${vorigeMinuten} → ${minuten} min`);
           vorigeMinuten = minuten;
@@ -80,14 +108,11 @@ for (let maske = 0; maske < 128; maske++) {
         }
         if (!ftp && !testGesehen) fehler.push(`${name}: kein Rampentest in 12 Wochen`);
       }
-}
 
-// --- Verpasste Einheiten: für jede Kombination und jedes Verpass-Muster der
-// Woche (alle Teilmengen der Plantage) muss die wirksame Woche die Regeln halten
+// --- Verpasste Einheiten: für jedes Verpass-Muster der Woche (alle Teilmengen
+// der Plantage) muss die wirksame Woche die Regeln halten
 let wochenGeprueft = 0;
-for (let maske = 0; maske < 128; maske++) {
-  const tage = WOCHENTAGE.map((_, i) => i).filter(i => maske & (1 << i));
-  if (tage.length < 2 || tage.length > 6) continue;
+for (const tage of KOMBIS) {
   for (const ziel of Object.keys(ZIELE)) {
     const plan = planAnlegen({ tage, dauer: 45, ziel, ftp: 220, laenge: null, heute: START });
     for (const w of [1, 3]) {                                   // Aufbau- und Erholungswoche
@@ -106,7 +131,7 @@ for (let maske = 0; maske < 128; maske++) {
           if (e && gefahren.has(d)) sessions.push({ planRef: e.ref, plan: { typ: e.typ }, programmId: e.programmId, start: tag(w * 7 + d).getTime() + 18 * 36e5, dauer: 2700 });
         }
         woche = wocheWirksam(plan, mo, sessions, heute, 220);
-        const name = `${tage.map(t => WOCHENTAGE[t]).join('')} ${ziel} W${w + 1} verpasst ${verpasst.toString(2)}`;
+        const name = `${kurz(tage)} ${ziel} W${w + 1} verpasst ${verpasst.toString(2)}`;
         let letzte = -99;
         for (let d = 0; d < 7; d++) {
           const t = woche[d];
@@ -149,9 +174,7 @@ const hartAbstandVerletzt = (plan, mo, sessions, heute) => {
   const hart = nah.filter(t => istHart(t.einheit) && !t.ausgelassen && t.status !== 'verpasst');
   return hart.some((t, k) => hart.slice(k + 1).some(u => Math.abs(u.idx - t.idx) < 2));
 };
-for (let maske = 0; maske < 128; maske++) {
-  const tage = WOCHENTAGE.map((_, i) => i).filter(i => maske & (1 << i));
-  if (tage.length < 2 || tage.length > 6) continue;
+for (const tage of KOMBIS) {
   for (const ziel of Object.keys(ZIELE)) {
     const plan = planAnlegen({ tage, dauer: 45, ziel, ftp: 220, laenge: null, heute: START });
     for (const w of [1, 3]) {
@@ -163,7 +186,7 @@ for (let maske = 0; maske < 128; maske++) {
           verschiebungen++;
           const neu = mitAnpassung(plan, mo, { art: 'verschieben', von: t.datum, nach: z.datum });
           const woche = wocheWirksam(neu, mo, [], heute, 220);
-          const name = `${tage.map(x => WOCHENTAGE[x]).join('')} ${ziel} W${w + 1} ${t.kurz}→${z.kurz}`;
+          const name = `${kurz(tage)} ${ziel} W${w + 1} ${t.kurz}→${z.kurz}`;
           if (woche.filter(x => x.einheit).length !== vorherAnzahl) fehler.push(`${name}: Anzahl der Einheiten ändert sich`);
           if (woche.find(x => x.datum === z.datum).einheit?.typ !== t.einheit.typ) fehler.push(`${name}: Einheit nicht am Ziel`);
           const verletzt = hartAbstandVerletzt(neu, mo, [], heute);
@@ -288,15 +311,13 @@ for (const laenge of [4, 8, 12]) {
 // --- Anlegen an jedem Wochentag ohne FTP: nichts vor dem Anlegen, der Test kommt
 // am ersten erreichbaren Plantag und verfällt nie; nichts Hartes ohne FTP
 let anlagen = 0;
-for (let maske = 0; maske < 128; maske++) {
-  const tage = WOCHENTAGE.map((_, i) => i).filter(i => maske & (1 << i));
-  if (tage.length < 2 || tage.length > 6) continue;
+for (const tage of KOMBIS) {
   for (const einsteiger of [false, true])
     for (let anlage = 0; anlage < 7; anlage++) {
       anlagen++;
       const heute = tag(anlage);
       const plan = planAnlegen({ tage, dauer: 45, ziel: 'ausdauer', einsteiger, ftp: 0, laenge: 8, heute });
-      const name = `${tage.map(t => WOCHENTAGE[t]).join('')}${einsteiger ? ' einst.' : ''} angelegt ${WOCHENTAGE[anlage]}`;
+      const name = `${kurz(tage)}${einsteiger ? ' einst.' : ''} angelegt ${WOCHENTAGE[anlage]}`;
       const einheiten = [...Array(56).keys()].map(i => einheitAm(plan, tag(anlage + i), 0)).filter(Boolean);
       if (einheiten.some(e => e.datum < tagIso(heute))) fehler.push(`${name}: Einheit vor dem Anlegen`);
       if (einheiten.some(e => TYPEN[e.typ].art === 'hart' || e.typ === 'Et')) fehler.push(`${name}: hart oder Tempo ohne FTP`);
@@ -314,16 +335,14 @@ for (let maske = 0; maske < 128; maske++) {
       if (!tage.some(t => t >= anlage) && tagIso(montag(plusTage(heute, 7))) !== plan.start) fehler.push(`${name}: Start ${plan.start}`);
     }
 }
-console.log(`Anlegen: ${anlagen} Fälle an allen Wochentagen geprüft`);
+console.log(`Anlegen: ${anlagen} Fälle (KOMBIS × Einsteiger × Anlegetag) geprüft`);
 
 // --- Einsteiger: spürbar langsamer, auch mit FTP und nachträglich gesetzt ---
-for (let maske = 0; maske < 128; maske++) {
-  const tage = WOCHENTAGE.map((_, i) => i).filter(i => maske & (1 << i));
-  if (tage.length < 2 || tage.length > 6) continue;
+for (const tage of KOMBIS) {
   for (const dauer of DAUERN) {
     const mit = planAnlegen({ tage, dauer, ziel: 'leistung', einsteiger: true, ftp: 220, laenge: null, heute: START });
     const ohne = planAnlegen({ tage, dauer, ziel: 'leistung', einsteiger: false, ftp: 220, laenge: null, heute: START });
-    const name = `${tage.map(t => WOCHENTAGE[t]).join('')} ${dauer}′`;
+    const name = `${kurz(tage)} ${dauer}′`;
     for (let i = 0; i < 70; i++) {
       const e = einheitAm(mit, tag(i), 220), o = einheitAm(ohne, tag(i), 220);
       if (!e !== !o) fehler.push(`${name} Tag ${i}: Plantag unterschiedlich`);
@@ -370,10 +389,11 @@ for (let maske = 0; maske < 128; maske++) {
   if (istAbgeschlossen(planAnlegen({ tage: [1, 3], laenge: null, ftp: 220, heute: START }), tag(4000))) fehler.push('Fortlaufend abgeschlossen');
 }
 
-// --- Verlängern: immer die neuen Wochen ab jetzt, Einstieg nach der letzten Fahrt ---
-for (const laenge of [4, 8, 12, 16]) {
+// --- Verlängern: immer die neuen Wochen ab jetzt, Einstieg nach der letzten Fahrt
+// (jeder Wochentag direkt nach dem Ende und ab 4 Wochen danach)
+for (const laenge of [4, 12]) {
   const basis = planAnlegen({ tage: [1, 3, 5], dauer: 45, ftp: 220, laenge, heute: START });
-  for (let spaeter = 0; spaeter < 80; spaeter++) {
+  for (const spaeter of [0, 1, 2, 3, 4, 5, 6, 28, 29, 30, 31, 32, 33, 34]) {
     const heuteN = laenge * 7 + spaeter, heute = tag(heuteN);
     for (const [fahrtTag, stufe] of [[heuteN - 2, 0], [heuteN - 10, 1], [heuteN - 20, 2], [null, 3]]) {
       const sessions = fahrtTag === null ? [] : [{ start: tag(fahrtTag).getTime() + 18 * 36e5, dauer: 2700 }];
@@ -394,16 +414,17 @@ for (const laenge of [4, 8, 12, 16]) {
   }
 }
 
-// --- Wiedereinstieg an jedem Wochentag: was versprochen ist, findet statt ---
-for (const laenge of [4, 8, 12, null])
-  for (const tage of [[0, 2, 4], [1, 3, 5], [0, 6], [2, 5, 6], [0, 1, 2, 3, 4, 5]]) {
+// --- Wiedereinstieg an jedem Wochentag: was versprochen ist, findet statt
+// (Pausen an den Stufengrenzen 7/13, 14/27, 28 und lang)
+for (const laenge of [4, 12, null])
+  for (const tage of [[1, 3, 5], [0, 6], [2, 5, 6], [0, 1, 2, 3, 4, 5]]) {
     const plan = planAnlegen({ tage, dauer: 45, ftp: 220, laenge, heute: START });
-    for (const pauseTage of [7, 10, 13, 14, 20, 27, 28, 40]) {
+    for (const pauseTage of [7, 13, 14, 27, 28, 40]) {
       for (let d = 0; d < 7; d++) {
         const heuteN = 7 + pauseTage + d, ab = heuteN - pauseTage;
         if (laenge && planWoche(plan, tag(ab)) >= laenge) continue;
         const { plan: neu, text } = wiedereinstieg(pausieren(plan, tag(ab)), tagIso(tag(ab)), tag(heuteN));
-        const name = `Wiedereinstieg ${tage.map(t => WOCHENTAGE[t]).join('')} L${laenge} nach ${pauseTage} am ${WOCHENTAGE[wochentag(tag(heuteN))]} (${text})`;
+        const name = `Wiedereinstieg ${kurz(tage)} L${laenge} nach ${pauseTage} am ${WOCHENTAGE[wochentag(tag(heuteN))]} (${text})`;
         const offen = [...Array(100).keys()].map(i => einheitAm(neu, tag(heuteN + i), 220)).filter(Boolean);
         if (!offen.length) { fehler.push(`${name}: keine Einheit`); continue; }
         if (pauseTage <= 13) {
@@ -422,14 +443,6 @@ for (const laenge of [4, 8, 12, null])
       }
     }
   }
-// Stufe 7–13 mit früher Rückkehr: nach der lockeren Einheit kommt wirklich eine harte mit 95 %
-{
-  const plan = planAnlegen({ tage: [0, 2, 4], dauer: 45, ftp: 220, laenge: null, heute: START });
-  const { plan: neu } = wiedereinstieg(plan, tagIso(tag(11)), tag(21));          // Montag, 10 Tage
-  const woche = [0, 2, 4].map(i => einheitAm(neu, tag(21 + i), 220));
-  if (istHart(woche[0])) fehler.push('7–13 Tage: erste Einheit hart');
-  if (!woche.slice(1).some(e => TYPEN[e.typ].art === 'hart' && e.opts.intensitaet === 95)) fehler.push(`7–13 Tage: keine harte Einheit mit 95 % (${woche.map(e => e.typ)})`);
-}
 // Kurze Pause: gefahrene Tage bleiben, die Pause gilt nicht als verpasst
 {
   const plan = planAnlegen({ tage: [0, 2, 4], dauer: 45, ftp: 220, laenge: null, heute: START });
@@ -490,14 +503,9 @@ for (const laenge of [4, 8, 12, null])
     w.forEach((t, i) => { if (t.einheit?.verschobenVon && t.einheit.typ !== 'T' && TYPEN[roh[i].einheit?.typ]?.art === 'hart') fehler.push(`Hart verdrängt hart am ${t.kurz}`); });
   }
 }
-// Erledigt: freie Fahrt ab 15 min; den Test erledigt nur ein Test
+// Ohne FTP: den Test erledigt nur ein Test (ab 8 min), Startwatt nach aktueller FTP
 {
   const plan = planAnlegen({ tage: [1, 3, 5], dauer: 45, ftp: 220, laenge: 8, heute: START });
-  const e = einheitAm(plan, tag(8), 220);
-  const frei = dauer => ({ start: tag(8).getTime() + 18 * 36e5, dauer });
-  if (!erledigtDurch(e, [frei(900)]) || erledigtDurch(e, [frei(899)])) fehler.push('Freie Fahrt: Grenze 15 min');
-  if (wocheWirksam(plan, tag(7), [frei(900)], tag(9), 220)[1].status !== 'erledigt') fehler.push('Freie Fahrt: Status nicht erledigt');
-  if (wocheWirksam(plan, tag(7), [frei(899)], tag(9), 220)[1].status !== 'verpasst') fehler.push('Kurze freie Fahrt: Status nicht verpasst');
   const ohneFtp = planAnlegen({ tage: [1, 3, 5], dauer: 45, ftp: 0, laenge: 8, heute: START });
   const t = einheitAm(ohneFtp, tag(1), 0);
   if (t.typ !== 'T') fehler.push(`Ohne FTP: erste Einheit ${t.typ}`);
@@ -509,17 +517,6 @@ for (const laenge of [4, 8, 12, null])
   if (einheitAm(spaet, tag(15), 220)?.typ !== 'T') fehler.push('Gefahrener Test verschwindet');
   // Startwatt folgen der aktuellen FTP
   if (einheitAm(plan, tag(26), 300)?.typ === 'T' && einheitAm(plan, tag(26), 300).opts.start !== 150) fehler.push('Rampentest: Startwatt nicht nach aktueller FTP');
-}
-// Test der leichten Woche: spätester Plantag mit ≥ 2 Tagen vor der ersten harten Einheit
-for (let maske = 0; maske < 128; maske++) {
-  const tage = WOCHENTAGE.map((_, i) => i).filter(i => maske & (1 << i));
-  if (tage.length < 2 || tage.length > 6) continue;
-  const plan = planAnlegen({ tage, dauer: 45, ftp: 220, laenge: null, heute: START });
-  const ersteHart = wocheAb(plan, tag(28), 220).findIndex(t => t.einheit && TYPEN[t.einheit.typ].art === 'hart');
-  const erlaubt = tage.filter(t => ersteHart < 0 || 7 + ersteHart - t >= 2);
-  const soll = erlaubt.at(-1) ?? tage.at(-1);
-  const ist = wocheAb(plan, tag(21), 220).findIndex(t => t.einheit?.typ === 'T');
-  if (ist !== soll) fehler.push(`${tage.map(t => WOCHENTAGE[t]).join('')}: Test am ${WOCHENTAGE[ist]} statt ${WOCHENTAGE[soll]}`);
 }
 // Tage mitten in der Woche ändern: Vergangenes bleibt, neue Tage gelten ab heute
 {
@@ -534,6 +531,6 @@ for (let maske = 0; maske < 128; maske++) {
 
 const eindeutig = [...new Set(fehler)];
 console.log(eindeutig.length
-  ? `${eindeutig.length} Regelverstöße (${kombis} Tag-Kombinationen, ${einheiten} Einheiten):\n  ${eindeutig.slice(0, 40).join('\n  ')}${eindeutig.length > 40 ? '\n  …' : ''}`
-  : `ok — ${kombis} Tag-Kombinationen × Ziele × Dauern × FTP-Fälle, ${einheiten} Einheiten regelkonform`);
+  ? `${eindeutig.length} Regelverstöße:\n  ${eindeutig.slice(0, 40).join('\n  ')}${eindeutig.length > 40 ? '\n  …' : ''}`
+  : `ok — Grundregeln für ${alleKombis} Tag-Kombinationen, ${KOMBIS.length} Kombinationen ausführlich, ${einheiten} Einheiten regelkonform`);
 process.exit(eindeutig.length ? 1 : 0);

@@ -18,6 +18,9 @@ const soll = (was, ist, erwartet) => {
   const ok = typeof erwartet === 'function' ? erwartet(ist) : JSON.stringify(ist) === JSON.stringify(erwartet);
   if (!ok) abweichungen.push(`${was}: ist ${JSON.stringify(ist)}`);
 };
+// Abfragen statt fester Pausen (b.warte/b.lade aus lib.mjs)
+const bis = (was, ausdruck, frist) => b.warte(ausdruck, frist, was);
+const laden = (bedingung, was) => b.lade(srv.url, bedingung, was);
 
 const PAYLOAD = '<img src=x onerror="window.__xss=1">';
 const boese = {
@@ -42,51 +45,52 @@ const boese = {
 };
 
 try {
-  await b.geh(srv.url, 1500);
+  await laden(`!document.querySelector('#screen-home').hidden`, 'Erststart');
   // Alt-Schlüssel wie aus v3.2 direkt in die Datenbank (am Schema vorbei)
   await b.ev(`import('./js/storage.js').then(m => m.setSetting('icuApiKey', 'ALT-KEY'))`);
   const fehler = await b.ev(`import('./js/backup.js').then(m => m.importiereAlles(${JSON.stringify(JSON.stringify(boese))})).then(() => null, e => e.message)`);
   soll('Import meldet die ungültigen Teile', fehler, f => typeof f === 'string' && f.includes('ohne-start') && f.includes('Programm ungültig'));
-  await b.geh(srv.url, 2500);
-  soll('Kein Schadcode ausgeführt (Home)', await b.ev('window.__xss ?? null'), null);
-  // Erst sicherstellen, dass der Bildschirm wirklich offen ist und den präparierten
-  // Namen als Text zeigt — sonst prüft „kein Schadcode" nichts. b.klick meldet fehlende Knöpfe
-  const offenerBildschirm = () => b.ev(`['home','fahrten','detail','ride'].filter(k => !document.querySelector('#screen-' + k).hidden).join()`);
-  const zeigtNamen = id => b.ev(`document.querySelector('#screen-${id}').textContent.includes(${JSON.stringify(PAYLOAD)})`);
-  const keinImg = () => b.ev(`document.querySelectorAll('img[src="x"]').length`);
-  soll('Home zeigt den Namen als Text', await zeigtNamen('home'), true);
-  soll('Kein <img> aus der Sicherung auf Home', await keinImg(), 0);
-  await b.geh(srv.url, 1500);
-  await b.klick('#btn-alle-fahrten', 800);
-  soll('Fahrtenliste offen', await offenerBildschirm(), 'fahrten');
-  soll('Fahrtenliste zeigt den Namen als Text', await zeigtNamen('fahrten'), true);
-  soll('Kein Schadcode ausgeführt (Fahrten)', await b.ev('window.__xss ?? null'), null);
-  soll('Kein <img> aus der Sicherung in der Fahrtenliste', await keinImg(), 0);
-  await b.klick('#fahrten-monate li:not(.woche)', 900);
-  soll('Detail offen', await offenerBildschirm(), 'detail');
-  soll('Detail zeigt den Namen als Text', await zeigtNamen('detail'), true);
-  soll('Kein Schadcode ausgeführt (Detail)', await b.ev('window.__xss ?? null'), null);
-  soll('Kein <img> aus der Sicherung im Detail', await keinImg(), 0);
+  // Je Bildschirm: offen UND zeigt den präparierten Namen als Text — sonst
+  // prüft „kein Schadcode" nichts; dazu kein <img> im DOM, kein Skript gelaufen
+  const zeigtNamen = id => `(e => e?.hidden === false && e.textContent.includes(${JSON.stringify(PAYLOAD)}))(document.querySelector('#screen-${id}'))`;
+  const bildschirm = async () => {
+    await sleep(200);   // Fehlerereignis eines eingeschleusten <img> abwarten
+    return b.ev(`({ offen: ['home','fahrten','detail','ride'].filter(k => !document.querySelector('#screen-' + k).hidden).join(),
+      img: document.querySelectorAll('img[src="x"]').length, xss: window.__xss ?? null })`);
+  };
+  await laden(zeigtNamen('home'), 'Home zeigt den Namen');
+  soll('Home: Name nur als Text, kein Schadcode', await bildschirm(), { offen: 'home', img: 0, xss: null });
+  await b.klick('#btn-alle-fahrten', 0);
+  await bis('Fahrtenliste zeigt den Namen', `${zeigtNamen('fahrten')} && document.querySelector('#fahrten-monate li:not(.woche)')`);
+  soll('Fahrtenliste: Name nur als Text, kein Schadcode', await bildschirm(), { offen: 'fahrten', img: 0, xss: null });
+  await b.klick('#fahrten-monate li:not(.woche)', 0);
+  await bis('Detail zeigt den Namen', zeigtNamen('detail'));
+  soll('Detail: Name nur als Text, kein Schadcode', await bildschirm(), { offen: 'detail', img: 0, xss: null });
 
   const fahrt = await b.ev(`import('./js/storage.js').then(m => m.getSession('boese-1'))`);
-  // Text in Zahlenfeldern fällt weg; die Liste rechnet Kennwerte danach aus den Rohdaten neu
-  soll('Zahlenfelder nur als Zahl', [fahrt?.avgW, fahrt?.kJ, fahrt?.km, fahrt?.tss], l => l.every(v => v == null || Number.isFinite(v)));
-  soll('Fremde Felder fallen weg', fahrt?.extra, undefined);
-  soll('Zonen mit Text verworfen', fahrt?.zonenSek, z => z == null || (Array.isArray(z) && z.every(Number.isFinite)));
-  soll('Plan-Info nur mit gültigen Feldern', fahrt?.plan, p => p && p.woche === undefined && typeof p.name === 'string');
-  soll('Programmname bleibt Text', fahrt?.programm, PAYLOAD);   // Text ist erlaubt — angezeigt wird er per textContent/esc
+  // Text in Zahlenfeldern fällt weg (Kennwerte rechnet die Liste aus den Rohdaten
+  // neu); Programmname bleibt Text — angezeigt wird er per textContent/esc
+  soll('Fahrt bereinigt', {
+    zahlen: [fahrt?.avgW, fahrt?.kJ, fahrt?.km, fahrt?.tss].every(v => v == null || Number.isFinite(v)),
+    extra: !!fahrt && 'extra' in fahrt,
+    zonen: fahrt?.zonenSek == null || (Array.isArray(fahrt.zonenSek) && fahrt.zonenSek.every(Number.isFinite)),
+    plan: !!fahrt?.plan && fahrt.plan.woche === undefined && typeof fahrt.plan.name === 'string',
+    programm: fahrt?.programm,
+  }, { zahlen: true, extra: false, zonen: true, plan: true, programm: PAYLOAD });
 
+  // Schema: API-Key (auch der alte in der Datenbank), Geräte, Unbekanntes weg;
+  // Grenzen gelten; Tastenbelegung nur mit gültigen Bits; kein Prototyp-Eingriff
   const s = await b.ev(`import('./js/storage.js').then(m => m.getSettings())`);
-  soll('Fremder API-Key nicht übernommen', 'icuApiKey' in s, false);
-  soll('Alt-Schlüssel aus der Datenbank gelöscht', await b.ev(`new Promise(r => { const q = indexedDB.open('ergomergo');
-    q.onsuccess = () => { const g = q.result.transaction('settings').objectStore('settings').get('icuApiKey');
-      g.onsuccess = () => { r(g.result ?? null); q.result.close(); }; }; })`), null);
-  soll('Geräte nie importiert', s.geraete, undefined);
-  soll('Grenzen gelten auch beim Import', s.maxWatt, 1000);
-  soll('… auch für die Pulsgrenze', s.pulsGrenze, 220);
-  soll('Tastenbelegung nur mit gültigen Bits', s.controllerMap, { minus: 3, skip: null });
-  soll('Unbekannte Einstellungen verworfen', 'unbekannt' in s, false);
-  soll('Kein Prototyp-Eingriff', await b.ev('({}).boese ?? null'), null);
+  soll('Einstellungen bereinigt', {
+    icuApiKey: 'icuApiKey' in s,
+    altImSpeicher: await b.ev(`new Promise(r => { const q = indexedDB.open('ergomergo');
+      q.onsuccess = () => { const g = q.result.transaction('settings').objectStore('settings').get('icuApiKey');
+        g.onsuccess = () => { r(g.result ?? null); q.result.close(); }; }; })`),
+    geraete: 'geraete' in s, unbekannt: 'unbekannt' in s,
+    maxWatt: s.maxWatt, pulsGrenze: s.pulsGrenze, controllerMap: s.controllerMap,
+    prototyp: await b.ev('({}).boese ?? null'),
+  }, { icuApiKey: false, altImSpeicher: null, geraete: false, unbekannt: false,
+    maxWatt: 1000, pulsGrenze: 220, controllerMap: { minus: 3, skip: null }, prototyp: null });
 
   const programme = await b.ev(`import('./js/storage.js').then(m => m.listProgramme())`);
   soll('Gültiges Programm übernommen, kaputtes verworfen', programme.map(p => p.id), ['zwo-1']);
@@ -125,10 +129,10 @@ try {
   // Sicherung: ohne Geräte
   await b.ev(`import('./js/storage.js').then(m => m.setSetting('geraete', { trainer: { id: 'abc', name: 'KICKR' } }))`);
   const export_ = await b.ev(`import('./js/backup.js').then(m => m.exportiereAlles()).then(JSON.parse)`);
-  soll('Sicherung ohne Geräte', 'geraete' in export_.settings, false);
-  soll('Sicherung mit Pulsgrenze (über das Schema)', export_.settings.pulsGrenze, 220);
-  soll('Sicherung ohne Standardwerte (nie gesetzte Tastenbelegung, Wattschritt)',
-    ['controllerMap', 'wattSchritt'].filter(k => k in export_.settings), []);
+  soll('Sicherung ohne Geräte und Standardwerte, Pulsgrenze über das Schema', {
+    geraete: 'geraete' in export_.settings, pulsGrenze: export_.settings.pulsGrenze,
+    standard: ['controllerMap', 'wattSchritt'].filter(k => k in export_.settings),
+  }, { geraete: false, pulsGrenze: 220, standard: [] });
   // STO-04: „Alle Daten löschen" entfernt Datenbank und Browser-Merker
   await b.ev(`localStorage.setItem('uiState', 'x')`);
   await b.ev(`import('./js/storage.js').then(m => m.alleDatenLoeschen())`);

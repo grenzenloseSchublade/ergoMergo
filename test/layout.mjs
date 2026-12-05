@@ -9,6 +9,10 @@
 //     passt als Lenker und als Liste ohne Scrollen, Umschalten verschiebt nichts
 //   · Lern-Modus „Tasten zuordnen" (nachgebildeter Lenker): passt in jedem
 //     Schritt ohne Scrollen, Höhe und Knöpfe bleiben stehen, Zeilen einzeilig
+// Größen nach den Media-Queries in css/app.css: 360 schmal (≤ 380), 360×560
+// hochkant niedrig (≤ 600 hoch), 412 typisch, 640×300 quer mit Browserleiste,
+// 780×360 Handy quer (≤ 620 hoch), 1180×820 Tablet quer. Wartezeiten per
+// Abfrage statt fester Pausen, wo der Zustand abfragbar ist.
 // Aufruf: node test/layout.mjs [breitexhöhe …]     (ohne Angabe: alle Standardgrößen)
 // Ausgabe: Befunde je Größe, Exit 1 bei Befunden.
 
@@ -16,17 +20,20 @@ import { server, browser, sleep } from './lib.mjs';
 
 const GROESSEN = process.argv.slice(2).length
   ? process.argv.slice(2).map(a => a.split('x').map(Number))
-  : [[360, 640], [360, 560], [412, 915], [640, 300], [780, 360], [900, 412], [1180, 820]];
+  : [[360, 640], [360, 560], [412, 915], [640, 300], [780, 360], [1180, 820]];
 const WERTE = ['.ride-kopf', '#btn-trainer', '#btn-hr', '#btn-click', '#m-demo', '#btn-mehr', '#m-watt', '#m-target',
   '#m-time', '#m-total', '.row-secondary', '#m-status', '.row-actions', '#live-chart', '#btn-minus', '#btn-plus', '#btn-stop', '#btn-end'];
+
+const offen = sel => `!!document.querySelector(${JSON.stringify(sel)})?.open`;
 
 async function pruefe(srv, [breite, hoehe]) {
   const b = await browser({ breite, hoehe });
   const befunde = [];
   try {
-    await b.geh(srv.url, 1000);
+    await b.lade(srv.url);
     await b.ev(`import('./js/storage.js').then(m => m.setSetting('ftp', 200))`);
-    await b.geh(srv.url + '?demo=programm', 3000);
+    if (!(await b.lade(srv.url + '?demo=programm', `document.querySelector('#screen-ride')?.hidden === false`))) throw new Error('Fahrbildschirm erscheint nicht');
+    await sleep(1200);                         // erste Statusmeldung („Danach …") abwarten
 
     const lage = () => b.ev(`(() => { const o = {}; for (const s of ${JSON.stringify(WERTE)}) { const e = document.querySelector(s);
       if (!e) continue; const r = e.getBoundingClientRect(); o[s] = [r.left, r.top, r.width, r.height].map(v => Math.round(v * 2) / 2); } return o; })()`);
@@ -41,7 +48,7 @@ async function pruefe(srv, [breite, hoehe]) {
       if (f === 'werte') await b.ev(`document.querySelector('.metrics').click()`);
       if (f === 'graph') await b.ev(`(() => { const c = document.querySelector('#live-chart'), r = c.getBoundingClientRect();
         c.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 })); })()`);
-      await sleep(400);
+      await sleep(250);
     };
 
     for (const modus of ['normal', 'werte', 'graph']) {
@@ -60,22 +67,31 @@ async function pruefe(srv, [breite, hoehe]) {
         const bezug = k === 'demo' ? mitte.kopf : k === 'chips' ? mitte.graph : mitte.basis;
         if (mitte[k] !== null && bezug !== null && Math.abs(mitte[k] - bezug) > 2) befunde.push(`${modus}: ${k} ${Math.round(mitte[k] - bezug)} px neben der Mitte`);
       }
-      // Ereignisse dürfen nichts verschieben
+      // Ereignisse dürfen nichts verschieben. Kopfzeile und Bedienleiste sind
+      // in allen Fokus-Modi gleich: was nur sie ändert (Menü, Beenden, WEITER),
+      // reicht im ersten Modus. Die 3-s-Sperre nach STOPP (STOPP_SPERRE_MS)
+      // wird auf 0,6 s gekürzt — gemessen wird GESTOPPT nach 0,3 s
+      const erster = modus === 'normal';
       const ereignisse = [
         ['Trainer getrennt', `__ftms.connected = false; __ftms.dispatchEvent(new Event('disconnected'))`, `__ftms.connected = true; __ftms.dispatchEvent(new Event('reconnected'))`],
-        ['Menü', `document.querySelector('#btn-mehr').click()`, `document.querySelector('#btn-mehr').click()`],
+        ...(erster ? [['Menü', `document.querySelector('#btn-mehr').click()`, `document.querySelector('#btn-mehr').click()`]] : []),
         ['Geräte-Symbol', `document.querySelector('#btn-hr').click()`, ''],
-        ['STOPP', `document.querySelector('#btn-stop').click()`, ''],
+        ['STOPP', `{ const st = window.setTimeout;
+          window.setTimeout = (f, ms, ...r) => st(f, ms === 3000 ? 600 : ms, ...r); document.querySelector('#btn-stop').click(); window.setTimeout = st; }`, ''],
         ...(modus !== 'werte' ? [['Skip', `document.querySelector('#btn-skip').click()`, ''], ['+30 s', `document.querySelector('#btn-ext').click()`, '']] : []),
-        ['Beenden armiert', `document.querySelector('#btn-end').click()`, `{ const e = document.querySelector('#btn-end'); e.textContent = 'Beenden'; e.classList.remove('armiert'); }`],
+        ...(erster ? [['Beenden armiert', `document.querySelector('#btn-end').click()`, `{ const e = document.querySelector('#btn-end'); e.textContent = 'Beenden'; e.classList.remove('armiert'); }`]] : []),
         ['3-stellige Werte', `for (const [s, t] of [['#m-rpm','105'],['#m-hr','172'],['#m-kj','999'],['#m-km','99,9'],['#m-watt','888'],['#m-target','400']]) document.querySelector(s).textContent = t`, ''],
       ];
       for (const [was, an, aus] of ereignisse) {
         const vor = await lage();
-        await b.ev(an); await sleep(450);
+        await b.ev(an); await sleep(300);
         vergleiche(`${modus} · ${was}`, vor, await lage());
-        if (was === 'STOPP') { await sleep(3200); vergleiche(`${modus} · STOPP → WEITER`, vor, await lage()); await b.ev(`document.querySelector('#btn-stop').click()`); await sleep(400); }
-        if (aus) { await b.ev(aus); await sleep(450); }
+        if (was === 'STOPP') {
+          if (!(await b.warte(`document.querySelector('#btn-stop').textContent === 'WEITER'`, 5000))) { befunde.push(`${modus}: STOPP wird nicht zu WEITER`); break; }
+          if (erster) { await sleep(100); vergleiche(`${modus} · STOPP → WEITER`, vor, await lage()); }
+          await b.ev(`document.querySelector('#btn-stop').click()`); await sleep(300);
+        }
+        if (aus) { await b.ev(aus); await sleep(200); }
       }
     }
 
@@ -117,15 +133,17 @@ async function pruefe(srv, [breite, hoehe]) {
     const an = await glut();
     if (!an || an.includes('rgba(0, 0, 0, 0)') || an === 'transparent') befunde.push(`Glut an, aber Farbe „${an}"`);
     const glutLage = await lage();
-    await b.klick('#btn-mehr', 400);
-    if (!(await b.ev(`!!document.querySelector('#opt-glut').offsetParent`))) befunde.push('Glut-Schalter fehlt im Panel');
-    await b.klick('#opt-glut', 1300);
-    const aus = await b.ev(`getComputedStyle(document.querySelector('.metrics')).backgroundImage`);
-    if (!/rgba\(0, 0, 0, 0\)|transparent/.test(aus) || /color\(srgb [^ ]*[1-9]/.test(aus)) befunde.push(`Glut aus, aber Verlauf ${aus}`);
+    await b.klick('#btn-mehr', 0);
+    if (!(await b.warte(`!!document.querySelector('#opt-glut')?.offsetParent`))) befunde.push('Glut-Schalter fehlt im Panel');
+    await b.klick('#opt-glut', 0);
+    const verlauf = `getComputedStyle(document.querySelector('.metrics')).backgroundImage`, glutWeg = v => /rgba\(0, 0, 0, 0\)|transparent/.test(v) && !/color\(srgb [^ ]*[1-9]/.test(v);
+    await b.warte(`(${glutWeg})(${verlauf})`, 2500);   // Übergang 1 s
+    const aus = await b.ev(verlauf);
+    if (!glutWeg(aus)) befunde.push(`Glut aus, aber Verlauf ${aus}`);
     if ((await b.ev(`import('./js/storage.js').then(m => m.getSettings()).then(s => s.glut)`)) !== false) befunde.push('Glut-Schalter wird nicht gespeichert');
     vergleiche('Glut aus', glutLage, await lage());
-    await b.klick('#opt-glut', 300);
-    await b.klick('#btn-mehr', 300);
+    await b.klick('#opt-glut', 0);
+    await b.klick('#btn-mehr', 200);
 
     // Graph im Detail: Beschriftungen stehen nirgends aufeinander. Mitschnitt
     // aller Canvas-Texte einer Zeichnung, gleiche Stelle zählt einmal.
@@ -144,7 +162,8 @@ async function pruefe(srv, [breite, hoehe]) {
 
     // Panel „⋯": nie über der Bedienleiste, passt ohne Scrollen
     await fokus('normal');
-    await b.klick('#btn-mehr', 500);
+    await b.klick('#btn-mehr', 0);
+    await b.warte(offen('#dlg-fahrt-optionen')); await sleep(100);
     const panel = await b.ev(`(() => { const d = document.querySelector('#dlg-fahrt-optionen'), r = d.getBoundingClientRect();
       const deckt = [...document.querySelectorAll('.controls .ctl')].filter(k => { const q = k.getBoundingClientRect();
         return !(r.right <= q.left || r.left >= q.right || r.bottom <= q.top || r.top >= q.bottom); }).map(k => k.id);
@@ -161,7 +180,8 @@ async function pruefe(srv, [breite, hoehe]) {
     const leer = await panelLage();
     const gestapelt = leer.titel[1] > leer.belegung[3];
     if (gestapelt && leer.titel[1] - leer.belegung[3] > 13) befunde.push(`Lücke zwischen Geräte und Töne: ${leer.titel[1] - leer.belegung[3]} px`);
-    await b.klick('#dlg-fahrt-optionen [data-geraet="trainer"]', 400);
+    await b.klick('#dlg-fahrt-optionen [data-geraet="trainer"]', 0);
+    await b.warte(`!!document.querySelector('#fo-hinweis').textContent`, 1500); await sleep(100);
     const mit = await panelLage();
     if (!mit.text) befunde.push('Tipp auf „Trainer" zeigt keine Rückmeldung im Panel');
     if (JSON.stringify(mit.panel) !== JSON.stringify(leer.panel) || JSON.stringify(mit.zeilen) !== JSON.stringify(leer.zeilen))
@@ -177,15 +197,17 @@ async function pruefe(srv, [breite, hoehe]) {
       await b.cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
       for (const type of ['touchStart', 'touchEnd'])
         await b.cdp('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: punkt[0], y: punkt[1] }] });
-      await sleep(400);
+      await sleep(250);
       const z = await b.ev(`({ offen: document.querySelector('#dlg-fahrt-optionen').open, fokus: document.querySelector('.ride-grid').className })`);
       if (z.offen) befunde.push('Tipp neben das Panel schließt es nicht');
       if (z.fokus.includes('fokus')) befunde.push('Tipp neben das Panel wirkt zusätzlich (Fokus gewechselt)');
     } else if (await b.ev(`document.querySelector('#dlg-fahrt-optionen').open`)) await b.klick('#btn-mehr');
 
     // Blatt „Tastenbelegung": aus dem Panel, nie über der Bedienleiste, Kopfzeile bleibt frei
-    await b.klick('#btn-mehr', 500);
-    await b.klick('#fo-belegung', 800);
+    await b.klick('#btn-mehr', 0);
+    await b.warte(offen('#dlg-fahrt-optionen'));
+    await b.klick('#fo-belegung', 0);
+    await b.warte(offen('#dlg-belegung')); await sleep(300);
     const blatt = await b.ev(`(() => { const d = document.querySelector('#dlg-belegung'), r = d.getBoundingClientRect();
       const deckt = [...document.querySelectorAll('.controls .ctl, .ride-kopf button')].filter(k => { const q = k.getBoundingClientRect();
         return q.width && !(r.right <= q.left || r.left >= q.right || r.bottom <= q.top || r.top >= q.bottom); }).map(k => k.id || k.className);
@@ -209,7 +231,7 @@ async function pruefe(srv, [breite, hoehe]) {
       if (liste.scrollt && hoehe >= 360) befunde.push(`Blatt (Liste) muss scrollen: ${liste.hoehe}`);
       if (liste.blatt !== karte.blatt || liste.knopf !== karte.knopf) befunde.push(`Umschalten Lenker ↔ Liste verschiebt: ${karte.blatt} ${karte.knopf} → ${liste.blatt} ${liste.knopf}`);
       await b.klick('#dlg-belegung .belegung-umschalter', 300);
-      await b.ev('history.back()'); await sleep(500);
+      await b.ev('history.back()'); await b.warte(`!${offen('#dlg-belegung')}`);
     }
 
     // Lern-Modus mit nachgebildetem Lenker (Tasten als 'button'-Ereignis):
@@ -217,14 +239,16 @@ async function pruefe(srv, [breite, hoehe]) {
     // 640×300 prüft nur die Fahrt (Handy quer mit Browserleiste): dort darf der
     // Dialog der Einstellungen scrollen
     if (hoehe < 360) return [...new Set([...befunde, ...b.fehler.map(f => 'JS-Fehler: ' + f)])];
-    await b.geh(srv.url, 1500);
+    await b.lade(srv.url, `!!document.querySelector('#btn-settings')?.offsetParent`);
     await b.ev(`(async () => { const { geraeteManager: g } = await import('./js/ble/geraete.js');
       const pad = Object.assign(new EventTarget(), { deviceName: 'Zwift Ride' }), orig = g.clients.bind(g);
       g.clients = r => r === 'controller' ? [pad] : orig(r);
       g.verbindeOderKoppel = async () => ({ ergebnis: 'verbunden' });
       window.__taste = bit => pad.dispatchEvent(new CustomEvent('button', { detail: bit })); })()`);
-    await b.klick('#btn-settings', 700);
-    await b.klick('#btn-map-lernen', 900);
+    await b.klick('#btn-settings', 0);
+    await b.warte(`!!document.querySelector('#btn-map-lernen')?.offsetParent`);
+    await b.klick('#btn-map-lernen', 0);
+    await b.warte(offen('#dlg-mapping')); await sleep(300);
     const lern = () => b.ev(`(() => { const d = document.querySelector('#dlg-mapping'), r = d.getBoundingClientRect();
       const knoepfe = [...d.querySelectorAll('.dlg-actions button')].filter(k => !k.hidden).map(k => k.getBoundingClientRect());
       const zeilen = ['#map-kicker', '#map-schritt', '#map-status'].filter(s => { const e = document.querySelector(s);
@@ -243,7 +267,7 @@ async function pruefe(srv, [breite, hoehe]) {
     ];
     let erst = null;
     for (const [was, aktion] of ablauf) {
-      if (aktion) { await b.ev(aktion); await sleep(250); }
+      if (aktion) { await b.ev(aktion); await sleep(150); }
       const z = await lern();
       if (!z.offen) { befunde.push(`Lern-Modus bei „${was}" nicht offen`); break; }
       erst ??= z;
@@ -253,7 +277,7 @@ async function pruefe(srv, [breite, hoehe]) {
       if (z.knopfZeile > 1) befunde.push(`Lern-Modus: Knöpfe in ${z.knopfZeile} Zeilen (${was})`);
       if (z.zeilen.length) befunde.push(`Lern-Modus: ${z.zeilen.join(', ')} nicht einzeilig (${was}: ${z.text})`);
     }
-    await b.klick('#btn-map-abbruch', 400);
+    await b.klick('#btn-map-abbruch', 0);
   } catch (e) {
     befunde.push('Testfehler: ' + e.message);
   } finally {
