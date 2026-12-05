@@ -61,7 +61,7 @@ export function lenkerKarte(map = {}, { blink = null, lernen = false } = {}) {
     : (jeBit.get(bit) ?? []).find(a => MARKE[a]);
   // Wirkt ein Paddle in beide Richtungen gleich, steht nur sein erster Eintrag
   // (als ganze Taste) in der Ansicht; getrennte Richtungen in der Reihenfolge
-  // der Tastentabelle (außen liegt außen)
+  // der Tastentabelle (außen oben, innen unten)
   const ganzVon = bit => !lernen && wirktGleich(jeBit, bit);
   const tasten = alleTasten().filter(t => istBelegbar(t)
     && (tastenGruppe(t.bit)[0] === t.bit || !ganzVon(t.bit)));
