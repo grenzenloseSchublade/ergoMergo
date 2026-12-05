@@ -178,8 +178,26 @@ async function seiteAufbauen({ wsUrl }, eintrag, { breite = 412, hoehe = 915, dp
     document.addEventListener('securitypolicyviolation', e => { setTimeout(() => { throw new Error('CSP-Verstoß: ' + e.violatedDirective + ' ' + e.blockedURI); }); });
     const orig = EventTarget.prototype.addEventListener;
     EventTarget.prototype.addEventListener = function (typ, ...r) { if (typ === 'reconnectfehler') window.__ftms = this; return orig.call(this, typ, ...r); };` });
+  // Abfragen statt fester Pausen: bis der Ausdruck in der Seite wahr ist
+  // (höchstens frist ms). Liefert, ob er es wurde; mit was wirft ein Timeout
+  const warte = async (expr, frist = 10000, was = null) => {
+    for (const ende = Date.now() + frist; ; await sleep(50)) {
+      if (await ev(expr)) return true;
+      if (Date.now() > ende) {
+        if (was) throw new Error(`${was}: nach ${frist / 1000} s nicht erreicht`);
+        return false;
+      }
+    }
+  };
+  // Laden und warten, bis das NEUE Dokument fertig ist und bereit gilt —
+  // __alt markiert das alte, damit nicht es die Bedingung erfüllt
+  const lade = async (url, bereit = 'true', was = null) => {
+    await ev('window.__alt = 1');
+    await cdp('Page.navigate', { url });
+    return warte(`!window.__alt && document.readyState === 'complete' && (${bereit})`, 10000, was);
+  };
   return {
-    cdp, ev, fehler, groesse, proc: eintrag.proc, profil: eintrag.profil,
+    cdp, ev, fehler, groesse, warte, lade, proc: eintrag.proc, profil: eintrag.profil,
     hoere: f => { zuhoerer.add(f); return () => zuhoerer.delete(f); },
     geh: async (url, ms = 2500) => { await cdp('Page.navigate', { url }); await sleep(ms); },
     klick: async (sel, ms = 450) => { await ev(`document.querySelector(${JSON.stringify(sel)}).click()`); await sleep(ms); },

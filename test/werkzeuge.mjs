@@ -2,13 +2,15 @@
 // Prüft die Prüfwerkzeuge selbst, in einer Kopie des Repos unter einem Pfad mit
 // Leerzeichen und Umlaut (ein stilles „nichts geprüft" wäre der schlimmste Fehler):
 //   · tools/release.mjs: Versionsfolge, Drift, doppelte SHELL-Einträge
-//   · tools/stil-check.mjs und tools/datenschutz-check.mjs schlagen bei eingebauten
-//     Verstößen an, Kommentare zählen nicht; auch über einen Symlink
+//   · tools/stil-check.mjs und tools/datenschutz-check.mjs: alle eingebauten
+//     Verstöße eines Laufs werden je an ihrer Zeile gemeldet, Kommentare und
+//     Tokens nicht; auch über einen Symlink
 //   · tools/auslieferung.mjs kopiert über Symlink und Sonderzeichen-Pfad
+//   · tools/quelltext.mjs: Kommentare weg, Strings/Regex bleiben, echter Code gültig
 //   · test/lib.mjs: CDP-Frist, toter Chrome, Profil und Prozess werden aufgeräumt
 // Aufruf: node test/werkzeuge.mjs     Exit 1 bei Abweichung.
 
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -36,6 +38,27 @@ const mit = (p, aendern, f) => {
   try { return f(); } finally { writeFileSync(pfad(p), vorher); }
 };
 const dazu = (p, text, f) => mit(p, t => `${t}\n${text}\n`, f);
+// Alle Fälle auf einmal einfügen (an `vor` oder am Dateiende), EIN Lauf: jeder
+// Fall muss eine Meldung auf einer seiner eigenen Zeilen bekommen
+const meldetJeden = (skript, p, faelle, vor = null) => {
+  const block = faelle.join('\n');
+  mit(p, t => vor ? t.replace(vor, `${block}\n${vor}`) : `${t.endsWith('\n') ? t : t + '\n'}${block}\n`, () => {
+    const t = lies(p), r = lauf(skript), aus = r.stdout + r.stderr;
+    const gemeldet = new Set([...aus.matchAll(new RegExp(`${p.replace('.', '\\.')}:(\\d+)`, 'g'))].map(m => Number(m[1])));
+    let zeile = t.slice(0, t.indexOf(block)).split('\n').length;
+    const fehlt = faelle.filter(f => {
+      const n = f.split('\n').length, von = zeile;
+      zeile += n;
+      return ![...Array(n).keys()].some(k => gemeldet.has(von + k));
+    });
+    soll(`${basename(skript)} meldet ${faelle.length} Verstöße in ${p}`, r.status === 1 && !fehlt.length, `nicht gemeldet: ${fehlt.join(' | ')}\n${aus}`);
+  });
+};
+// Unbedenkliches auf einmal einfügen: der Lauf bleibt grün
+const laesstDurch = (skript, p, faelle) => dazu(p, faelle.join('\n'), () => {
+  const r = lauf(skript);
+  soll(`${basename(skript)} lässt ${faelle.length} Unbedenkliche in ${p} durch`, r.status === 0, r.stdout + r.stderr);
+});
 
 const RELEASE = 'tools/release.mjs', STIL = 'tools/stil-check.mjs', SCHUTZ = 'tools/datenschutz-check.mjs';
 const SW = /(const VERSION = ')v[\d.]+(')/, APP = /(export const APP_VERSION = ')v[\d.]+(')/;
@@ -46,12 +69,13 @@ const mitStempeln = (sw, app, f) => mit('sw.js', t => t.replace(SW, `$1${sw}$2`)
 
 try {
   // --- release.mjs ---
-  soll('release --check: Ausgangsstand ok', lauf(RELEASE, ['--check']).status === 0, lauf(RELEASE, ['--check']).stderr);
+  const start = lauf(RELEASE, ['--check']);
+  soll('release --check: Ausgangsstand ok', start.status === 0, start.stderr);
   const [aktuell] = stempel();
   const gleich = lauf(RELEASE, [aktuell]);
-  soll('release: gleiche Version abgelehnt', gleich.status === 1 && /nicht höher/.test(gleich.stderr), gleich.stderr);
-  soll('release: niedrigere Version abgelehnt', lauf(RELEASE, ['v1.0']).status === 1);
-  soll('… Stempel unverändert', stempel().join() === `${aktuell},${aktuell}`, stempel().join());
+  soll('release: gleiche und niedrigere Version abgelehnt, Stempel unverändert',
+    gleich.status === 1 && /nicht höher/.test(gleich.stderr) && lauf(RELEASE, ['v1.0']).status === 1 && stempel().join() === `${aktuell},${aktuell}`,
+    `${gleich.stderr} ${stempel().join()}`);
   mitStempeln('v3.9', 'v3.9', () => {
     soll('release: numerisch verglichen (v3.10 > v3.9)', lauf(RELEASE, ['v3.10']).status === 0 && stempel().join() === 'v3.10,v3.10', stempel().join());
   });
@@ -75,53 +99,33 @@ try {
   });
 
   // --- stil-check.mjs ---
-  soll('Stil: Ausgangsstand ok', lauf(STIL).status === 0, lauf(STIL).stderr);
-  for (const [was, css] of [['px-Abstand', '.x { gap: 5px; }'], ['em-Abstand', '.x { padding: 1em; }'], ['rem-Abstand', '.x { margin: 1rem; }'],
-    ['px-Schrift', '.x { font-size: 14px; }'], ['em-Schrift', '.x { font-size: .9em; }'], ['benannte Farbe', '.x { color: red; }'],
-    ['benannte Farbe im Kurzwert', '.x { border: 1px solid white; }'], ['color-mix ohne Token', '.x { background: color-mix(in srgb, transparent, canvas); }'],
-    ['Radius-Langform', '.x { border-top-left-radius: 3px; }'], ['mehrzeiliger Wert', '.x {\n  padding:\n    5px;\n}']]) {
-    dazu('css/app.css', css, () => {
-      const r = lauf(STIL);
-      soll(`Stil meldet ${was}`, r.status === 1, r.stdout);
-    });
-  }
-  for (const [was, css] of [['Kommentar', '/* .x { gap: 5px; color: red; } */'], ['Token', '.x { gap: var(--abstand-1); color: var(--ink); }'], ['transparent', '.x { background: transparent; }']])
-    dazu('css/app.css', css, () => soll(`Stil lässt ${was} durch`, lauf(STIL).status === 0, lauf(STIL).stderr));
-  dazu('js/format.js', 'const nachUrl = ["https://x", "#ff0000"];', () => soll('Stil: Farbe hinter // im String erkannt', lauf(STIL).status === 1));
-  dazu('js/format.js', '// #ff0000', () => soll('Stil: Farbe im Kommentar zählt nicht', lauf(STIL).status === 0, lauf(STIL).stderr));
+  const stil = lauf(STIL);
+  soll('Stil: Ausgangsstand ok', stil.status === 0, stil.stderr);
+  meldetJeden(STIL, 'css/app.css', ['.x { gap: 5px; }', '.x { padding: 1em; }', '.x { margin: 1rem; }',
+    '.x { font-size: 14px; }', '.x { font-size: .9em; }', '.x { color: red; }',
+    '.x { border: 1px solid white; }', '.x { background: color-mix(in srgb, transparent, canvas); }',
+    '.x { border-top-left-radius: 3px; }', '.x {\n  padding:\n    5px;\n}']);
+  laesstDurch(STIL, 'css/app.css', ['/* .x { gap: 5px; color: red; } */', '.x { gap: var(--abstand-1); color: var(--ink); }', '.x { background: transparent; }']);
+  // Farbe hinter „//" im String zählt, im Kommentar nicht
+  meldetJeden(STIL, 'js/format.js', ['const nachUrl = ["https://x", "#ff0000"];']);
+  laesstDurch(STIL, 'js/format.js', ['// #ff0000']);
 
   // --- datenschutz-check.mjs ---
-  soll('Datenschutz: Ausgangsstand ok', lauf(SCHUTZ).status === 0, lauf(SCHUTZ).stderr);
-  for (const senke of ["location = 'x';", "location.search = 'x';", "location.hash = 'x';", "a.href = '//host.example';", "s.src = '//host.example';",
-    's.src = u;', 'a.href = u;', 'import(u);', "/* k */ fetch('x');", "/* k\n*/ sendBeacon('x');", "`${''}`; fetch('x');", "const u = 'https://host.example';"]) {
-    dazu('js/format.js', senke, () => {
-      const r = lauf(SCHUTZ);
-      soll(`Datenschutz meldet: ${senke}`, r.status === 1, r.stdout);
-    });
-  }
-  for (const zeile of ['<script src="//host.example/x.js"></script>', '<!-- k --> <script src="/x.js"></script>', '<iframe src="/x"></iframe>']) {
-    mit('index.html', t => t.replace('</body>', `${zeile}\n</body>`), () => {
-      const r = lauf(SCHUTZ);
-      soll(`Datenschutz meldet: ${zeile}`, r.status === 1, r.stdout);
-    });
-  }
+  const schutz = lauf(SCHUTZ);
+  soll('Datenschutz: Ausgangsstand ok', schutz.status === 0, schutz.stderr);
+  meldetJeden(SCHUTZ, 'js/format.js', ["location = 'x';", "location.search = 'x';", "location.hash = 'x';", "a.href = '//host.example';", "s.src = '//host.example';",
+    's.src = u;', 'a.href = u;', 'import(u);', "/* k */ fetch('x');", "/* k\n*/ sendBeacon('x');", "`${''}`; fetch('x');", "const u = 'https://host.example';"]);
+  meldetJeden(SCHUTZ, 'index.html', ['<script src="//host.example/x.js"></script>', '<!-- k --> <script src="/x.js"></script>', '<iframe src="/x"></iframe>'], '</body>');
   mit('js/ansagen.js', t => t.replace('const p = fetch(new URL(`${name}.ogg`, BASE))', "fetch('https://host.example'); const p = fetch(new URL(`${name}.ogg`, BASE))"), () => {
     const r = lauf(SCHUTZ);
     soll('Datenschutz: zweite Stelle auf freigegebener Zeile', r.status === 1 && /3 Netz/.test(r.stderr), r.stderr);
   });
-  for (const k of ["// fetch('x')", "/* location = 'x' */", "const v = a == location;", "if (s.src === x) y();", "if (location == x) y();"])
-    dazu('js/format.js', k, () => soll(`Datenschutz lässt durch: ${k}`, lauf(SCHUTZ).status === 0, lauf(SCHUTZ).stderr));
+  laesstDurch(SCHUTZ, 'js/format.js', ["// fetch('x')", "/* location = 'x' */", "const v = a == location;", "if (s.src === x) y();", "if (location == x) y();"]);
 
-  // --- Sonderzeichen-Pfad und Symlink: die Prüfungen laufen wirklich ---
-  dazu('css/app.css', '.x { gap: 5px; }', () => {
-    soll('Stil läuft unter Pfad mit Leerzeichen', lauf(STIL).status === 1);
-    soll('Stil läuft über Symlink', lauf(join(link, STIL), [], link).status === 1);
-  });
-  dazu('js/format.js', "fetch('x');", () => {
-    soll('Datenschutz läuft unter Pfad mit Leerzeichen', lauf(SCHUTZ).status === 1);
-    soll('Datenschutz läuft über Symlink', lauf(join(link, SCHUTZ), [], link).status === 1);
-  });
-  soll('Auslieferung: ohne Ziel Exit 1', lauf('tools/auslieferung.mjs').status === 1);
+  // --- Symlink (der Pfad mit Leerzeichen gilt oben für jeden Lauf): die Prüfungen
+  // laufen wirklich, statt still „nichts geprüft" zu melden ---
+  dazu('css/app.css', '.x { gap: 5px; }', () => soll('Stil läuft über Symlink', lauf(join(link, STIL), [], link).status === 1));
+  dazu('js/format.js', "fetch('x');", () => soll('Datenschutz läuft über Symlink', lauf(join(link, SCHUTZ), [], link).status === 1));
   soll('Auslieferung: über Symlink ohne Ziel Exit 1', lauf(join(link, 'tools/auslieferung.mjs'), [], link).status === 1);
   const ziel = join(tmp, 'site');
   const r = lauf(join(link, 'tools/auslieferung.mjs'), [ziel], link);
@@ -140,15 +144,15 @@ try {
     ['/* a\nb */ c', '    \n     c'],
   ]) soll(`Kommentar: ${ein}`, jsOhneKommentare(ein) === aus, JSON.stringify(jsOhneKommentare(ein)));
   soll('Kommentar in CSS', cssOhneKommentare('a{/* b\nc */d:e}') === 'a{    \n    d:e}', JSON.stringify(cssOhneKommentare('a{/* b\nc */d:e}')));
-  // Am echten Code: dieselbe Länge und weiterhin gültiges JavaScript
+  // Am echten Code: dieselbe Länge und weiterhin gültiges JavaScript (parallel geprüft)
   const sammle = d => readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? sammle(join(d, e.name)) : e.name.endsWith('.js') ? [join(d, e.name)] : []);
-  const pruefdatei = join(tmp, 'pruefe.mjs');
-  for (const datei of sammle(join(WURZEL, 'js'))) {
-    const t = readFileSync(datei, 'utf8'), o = jsOhneKommentare(t);
+  const kaputt = (await Promise.all(sammle(join(WURZEL, 'js')).map((datei, i) => {
+    const t = readFileSync(datei, 'utf8'), o = jsOhneKommentare(t), pruefdatei = join(tmp, `pruefe-${i}.mjs`);
     writeFileSync(pruefdatei, o);
-    const c = spawnSync('node', ['--check', pruefdatei], { encoding: 'utf8' });
-    soll(`Kommentare entfernt, Code intakt: ${basename(datei)}`, o.length === t.length && c.status === 0, c.stderr.slice(0, 200));
-  }
+    return new Promise(fertig => execFile('node', ['--check', pruefdatei], (fehler, _, stderr) =>
+      fertig(o.length === t.length && !fehler ? null : `${basename(datei)} ${stderr.slice(0, 200)}`)));
+  }))).filter(Boolean);
+  soll('Kommentare entfernt, Code intakt (alle js/)', !kaputt.length, kaputt.join('\n'));
 
   // --- test/lib.mjs ---
   const b = await browser({ cdpFrist: 800 });
