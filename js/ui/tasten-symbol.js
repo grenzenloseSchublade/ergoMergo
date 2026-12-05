@@ -29,7 +29,10 @@ export function tastenSymbol(bit, { ganz = false } = {}) {
     case 'system':                                   // Ein/Aus
       return mitSeite('ts-pill ts-klein');
     case 'paddle':                                   // große Fläche vorne am Hebel, Pfeil = Druckrichtung
-      return mitSeite('ts-paddle');
+      // rechts gespiegelt (R →): Pfeil außen neben der Seite wie links (← L)
+      return t.seite === 'rechts'
+        ? `<span class="ts ts-paddle${rand}"><span>${seite}</span>${svgIcon(t.symbol)}</span>`
+        : mitSeite('ts-paddle');
     default:                                         // unbekannt: Bit-Nummer
       return `<span class="ts ts-pill">${bit}</span>`;
   }

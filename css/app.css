@@ -269,7 +269,8 @@ input.schalter:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .lk-links { justify-content: flex-end; }
 .lk-rechts { justify-content: flex-start; }
 /* Paddle mit verschieden belegten Richtungen: beide Richtungen übereinander,
-   jede mit ihrer Marke außen (← oben, → unten) */
+   jede mit ihrer Marke außen — oben nach außen (← L | R →), unten nach innen
+   (→ L | R ←); Reihenfolge aus der Tastentabelle */
 .lk-stapel { flex-direction: column; gap: var(--abstand-1); }
 .lk-links.lk-stapel { align-items: flex-end; }
 .lk-rechts.lk-stapel { align-items: flex-start; }

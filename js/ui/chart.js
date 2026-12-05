@@ -404,6 +404,64 @@ function zeichneLeistungslinie(ctx, css, samples, count, xFn, yFn, breite = 1.5,
   zeichne(seg, css('--power-line'), 1);
 }
 
+// Gefahrenes Ziel je Programmsekunde aus der Aufzeichnung (Feld 2): jede
+// Sekunde nimmt den Wert des LETZTEN Samples, das dort lag — nach „Zurück"
+// gilt der neue Durchlauf. 0 = nie gefahren (übersprungen) oder Not-Stopp
+// (Pause bzw. Ziel 0 zählen nicht).
+function gefahreneZiele(samples, count, laenge, zeitMap, istPause) {
+  const ziele = new Int16Array(Math.max(0, Math.ceil(laenge)));
+  for (let k = 0; k < count; k++) {
+    const t = samples[k * FIELDS];
+    const ziel = samples[k * FIELDS + 2];
+    if (ziel <= 0 || istPause?.(t)) continue;
+    const pt = Math.floor(zeitMap(t));
+    if (pt < ziele.length) ziele[pt] = ziel;
+  }
+  return ziele;
+}
+
+// Gefahrene Strecke [von, bis) als Stufenfläche: je Lauf gleichen Ziels ein
+// zonengefärbter Balken mit Oberkante — so bleibt sichtbar, mit welcher
+// Leistung wann gefahren und wo umgeschaltet wurde. Liefert die Sekunden je
+// Ziel (Beschriftung des Blocks: was am längsten gefahren wurde).
+function zeichneGefahren(ctx, css, ziele, von, bis, x, y, unten, ftp, alpha, kante, links, rechts) {
+  const dauer = new Map();
+  for (let a = Math.floor(von), k = a + 1; a < bis; k++) {
+    if (k < bis && ziele[k] === ziele[a]) continue;
+    const v = ziele[a];
+    if (v > 0) {
+      const x0 = a <= von ? links : x(a), x1 = k >= bis ? rechts : x(k);
+      ctx.fillStyle = css(zoneVar(v, ftp));
+      ctx.globalAlpha = alpha;
+      ctx.fillRect(x0, y(v), x1 - x0, unten - y(v));
+      ctx.globalAlpha = kante;
+      ctx.fillRect(x0, y(v) - (kante === 1 ? 1 : 0.5), x1 - x0, kante === 1 ? 2 : 1);
+      dauer.set(v, (dauer.get(v) ?? 0) + Math.min(k, bis) - Math.max(a, von));
+    }
+    a = k;
+  }
+  ctx.globalAlpha = 1;
+  return dauer;
+}
+
+// Plan ohne ±-Offset als gestrichelte Kontur über den Balken: zeigt, wo
+// vom Programm abgewichen wurde (Plan 200, gefahren 220)
+function zeichnePlanKontur(ctx, css, blocks, x, y) {
+  ctx.strokeStyle = css('--ink2');
+  ctx.lineWidth = 1;
+  ctx.setLineDash([3, 3]);
+  ctx.beginPath();
+  let t = 0;
+  for (const b of blocks) {
+    const yy = Math.round(y(b.watt)) + 0.5;
+    t ? ctx.lineTo(x(t), yy) : ctx.moveTo(x(t), yy);
+    t += b.dauer;
+    ctx.lineTo(x(t), yy);
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
+}
+
 // ---------- Darstellungen ----------
 
 // Intensitätsprofil eines Programms: Zielblöcke als zonengefärbte Balken.
@@ -473,39 +531,59 @@ export class WorkoutChart {
     // Skala über ALLE Samples (nicht nur die letzten): sonst springt sie,
     // sobald eine Spitze aus dem Fenster fällt
     let maxW = 150;
-    for (const b of blocks) maxW = Math.max(maxW, b.watt + offset);
-    for (let k = 0; k < count; k++) maxW = Math.max(maxW, watt[k]);
+    for (const b of blocks) maxW = Math.max(maxW, b.watt, b.watt + offset);
+    for (let k = 0; k < count; k++) maxW = Math.max(maxW, watt[k], samples[k * FIELDS + 2]);
     maxW *= 1.15;
     const x = t => t / anzeigeTotal * w;
     const y = v => (h - fuss) - Math.max(0, v) / maxW * (h - fuss - kopf);
-    // Blocklabels/Balken zeigen die effektiven Watt (inkl. ±-Offset)
-    const effBlocks = offset ? blocks.map(b => ({ ...b, watt: b.watt + offset })) : blocks;
     const yFtp = gross ? ftpHoehe(h, kopf, fuss, maxW, ftp) : null;
+    const unten = h - fuss;
+    // Links vom Cursor steht, was gefahren wurde (aufgezeichnetes Ziel),
+    // rechts der Plan mit dem aktuellen ±-Offset — ein Offset verschiebt nur
+    // noch die Zukunft, Umschaltpunkte bleiben als Stufe stehen
+    const ziele = gefahreneZiele(samples, count, jetzt, zeitMap, istPause);
 
     ctx.save();
     ctx.translate(spalte, 0);
     if (gross) zeichneWattachse(ctx, css, w, h, kopf, fuss, maxW, s, 'linien', true);
-    // Vergangen tritt zurück, der laufende Block ist auf einen Blick zu finden
-    let t = 0;
-    for (const b of effBlocks) {
+    // Vergangen tritt zurück, der laufende Block ist auf einen Blick zu finden.
+    // Beschriftung: vergangene Blöcke mit dem am längsten gefahrenen Ziel
+    // (übersprungen: Plan), laufende und kommende mit Plan + Offset
+    let t = 0, abweichung = offset !== 0;
+    const labelBlocks = blocks.map(b => {
       const bis = t + b.dauer;
       const laeuft = t <= jetzt && jetzt < bis;
-      ctx.globalAlpha = bis <= jetzt ? 0.16 : laeuft ? 0.5 : 0.34;  // 0.5: helle Schrift hält auf jeder Zone 4,5:1
-      ctx.fillStyle = css(zoneVar(b.watt, ftp));
-      ctx.fillRect(x(t) + 0.5, y(b.watt), x(bis) - x(t) - 1, (h - fuss) - y(b.watt));
-      if (laeuft) {
+      const eff = b.watt + offset;
+      const l = x(t) + 0.5, r = x(bis) - 0.5;
+      // 0.5: helle Schrift hält auf jeder Zone 4,5:1
+      const dauer = zeichneGefahren(ctx, css, ziele, t, Math.min(bis, jetzt), x, y, unten, ftp,
+        laeuft ? 0.5 : 0.16, laeuft ? 1 : 0.45, l, laeuft ? x(jetzt) : r);
+      for (const v of dauer.keys()) if (v !== b.watt) abweichung = true;
+      if (bis > jetzt) {
+        const l2 = laeuft ? x(jetzt) : l;
+        ctx.globalAlpha = laeuft ? 0.5 : 0.34;
+        ctx.fillStyle = css(zoneVar(eff, ftp));
+        ctx.fillRect(l2, y(eff), r - l2, unten - y(eff));
+        if (laeuft) {
+          ctx.globalAlpha = 1;
+          ctx.fillRect(l2, y(eff) - 1, r - l2, 2);
+        }
         ctx.globalAlpha = 1;
-        ctx.fillRect(x(t) + 0.5, y(b.watt) - 1, x(bis) - x(t) - 1, 2);
       }
       t = bis;
-    }
-    ctx.globalAlpha = 1;
+      if (bis > jetzt) return { ...b, watt: eff };
+      const meist = [...dauer].sort((a, c) => c[1] - a[1])[0];
+      return { ...b, watt: meist ? meist[0] : b.watt };
+    });
+    // Ausfahren nach Programmende: ebenfalls das gefahrene Ziel
+    if (jetzt > total) zeichneGefahren(ctx, css, ziele, total, jetzt, x, y, unten, ftp, 0.16, 0.45, x(total), x(jetzt));
+    if (abweichung) zeichnePlanKontur(ctx, css, blocks, x, y);
     // Ausfahr-Bereich optisch absetzen: gedämpfte Fläche + Endlinie des Programms
-    if (anzeigeTotal > total) zeichneAusfahrBereich(ctx, css, x(total), w, kopf, h - fuss);
+    if (anzeigeTotal > total) zeichneAusfahrBereich(ctx, css, x(total), w, kopf, unten);
     if (gross) {
       zeichneWattachse(ctx, css, w, h, kopf, fuss, maxW, s, 'labels', true, yFtp);
       zeichneFtpLinie(ctx, css, w, h, kopf, fuss, maxW, ftp, s, SPALTE_X);
-      zeichneFussLabels(ctx, css, effBlocks, anzeigeTotal, w, h, kopf, fuss, maxW, s, jetzt);
+      zeichneFussLabels(ctx, css, labelBlocks, anzeigeTotal, w, h, kopf, fuss, maxW, s, jetzt);
     }
     zeichneZeitachse(ctx, css, w, h, fuss, anzeigeTotal, s, blocks);
 

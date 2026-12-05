@@ -65,6 +65,20 @@ dem Gerät.
 | Auswertung | Dauer, Ø/max/NP, IF/TSS, HF, Distanz (aus Trainer-Speed integriert, im ERG-Modus gangabhängig), Zeit in Zonen, Soll/Ist-Vergleich pro Block, Wochenbilanz, TCX-Export, Akkuverbrauch pro Fahrt |
 | Plattform | Installierbare PWA, offlinefähig, alles lokal in IndexedDB — kein Server, keine Cloud; Demo-Modus ohne Trainer (Button auf dem Startbildschirm) |
 
+## Neu in 3.7
+
+- **Fahrt-Graph zeigt, wie gefahren wurde:** Links vom Cursor stehen die Blöcke
+  jetzt mit der Leistung, die tatsächlich als Ziel lief. Ein ±-Tap verschiebt nur
+  noch den Rest des Programms. Jede Umschaltung bleibt als Stufe im Balken stehen,
+  auch mitten im Block.
+- **Plan als Kontur:** Wurde vom Programm abgewichen, liegt der Original-Plan als
+  gestrichelte Linie über den Balken. So sieht man auf einen Blick „Plan 200,
+  gefahren 220“.
+- **Beschriftung vergangener Blöcke:** Im Graph-Fokus steht unter einem
+  gefahrenen Block das Ziel, das dort am längsten lief.
+- **Paddles in der Lenkeransicht neu angeordnet:** Oben stehen beide
+  Richtungen nach außen (← L | R →), darunter beide nach innen (→ L | R ←).
+
 ## Neu in 3.6.2
 
 - **Nächster Block 30 s vorher:** Die LED-Zeile zeigt „Danach 210 W · 4 min“

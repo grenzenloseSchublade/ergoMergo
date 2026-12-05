@@ -318,7 +318,7 @@ try {
     'Watt hoch (+)|Watt runter (−)|Block vor (⏭)|Block zurück (⏮)|STOPP / WEITER');
   soll('… je Aktion alle Tasten', await b.ev(`[...document.querySelectorAll('#belegung-blatt-liste li')].slice(0, 2).map(li => [...li.querySelectorAll('small')].map(e => e.textContent).join('+')).join('|')`),
     'Paddle rechts außen+Paddle links außen|Paddle rechts innen+Paddle links innen');
-  soll('… und die Lenkeransicht mit Marke an jeder Taste', await b.ev(`[...document.querySelectorAll('#belegung-blatt-karte .lk-taste.belegt')].map(t => t.querySelector('.lk-marke').textContent).join('')`), '⏮⏭■+−−+');
+  soll('… und die Lenkeransicht mit Marke an jeder Taste', await b.ev(`[...document.querySelectorAll('#belegung-blatt-karte .lk-taste.belegt')].map(t => t.querySelector('.lk-marke').textContent).join('')`), '⏮⏭■+−+−');
   soll('… Paddles je Richtung, übereinander', await b.ev(`[...document.querySelectorAll('#belegung-blatt-karte .lk-stapel .ts-paddle')].map(e => e.querySelectorAll('svg').length).join()`), '1,1,1,1');
   soll('… nur Griffzonen mit belegten Tasten', await b.ev(`[...document.querySelectorAll('#belegung-blatt-karte .lk-zone small')].map(e => e.textContent).join('|')`), 'Griff oben|Hebel vorne');
   // Umschalter Lenker ↔ Liste: immer nur eine Ansicht sichtbar, die andere hält ihren Platz
