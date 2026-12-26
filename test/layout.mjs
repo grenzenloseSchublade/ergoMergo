@@ -76,6 +76,8 @@ async function pruefe(srv, [breite, hoehe]) {
         ['Trainer getrennt', `__ftms.connected = false; __ftms.dispatchEvent(new Event('disconnected'))`, `__ftms.connected = true; __ftms.dispatchEvent(new Event('reconnected'))`],
         ...(erster ? [['Menü', `document.querySelector('#btn-mehr').click()`, `document.querySelector('#btn-mehr').click()`]] : []),
         ['Geräte-Symbol', `document.querySelector('#btn-hr').click()`, ''],
+        // Lenker-Punkte L/R statt des einen Punkts: der Knopf ist fest breit
+        ['Lenker-Punkte L/R', `{ const k = document.querySelector('#btn-click'); k.toggleAttribute('data-seiten', true); if (k.scrollWidth > k.clientWidth) k.style.width = '999px'; }`, `document.querySelector('#btn-click').toggleAttribute('data-seiten', false)`],
         ['STOPP', `{ const st = window.setTimeout;
           window.setTimeout = (f, ms, ...r) => st(f, ms === 3000 ? 600 : ms, ...r); document.querySelector('#btn-stop').click(); window.setTimeout = st; }`, ''],
         ...(modus !== 'werte' ? [['Skip', `document.querySelector('#btn-skip').click()`, ''], ['+30 s', `document.querySelector('#btn-ext').click()`, '']] : []),
@@ -247,6 +249,13 @@ async function pruefe(srv, [breite, hoehe]) {
       window.__taste = bit => pad.dispatchEvent(new CustomEvent('button', { detail: bit })); })()`);
     await b.klick('#btn-settings', 0);
     await b.warte(`!!document.querySelector('#btn-map-lernen')?.offsetParent`);
+    // Anleitung zum Chrome-Flag: lange Adresse bleibt in der Breite, Kopierknopf ≥ 44 px und hinter der Adresse
+    const flag = await b.ev(`(() => { const h = document.querySelector('#geraete-hint'), vor = h.hidden; h.hidden = false;
+      const zu = []; for (let d = h.closest('details'); d; d = d.parentElement.closest('details')) if (!d.open) { d.open = true; zu.push(d); }
+      const k = h.querySelector('.copy-btn'), r = k.getBoundingClientRect(), dlg = document.querySelector('#dlg-settings');
+      const o = { ueber: h.scrollWidth > h.clientWidth + 1 || dlg.scrollWidth > dlg.clientWidth + 1, b: r.width, h: r.height, adresse: k.previousElementSibling?.textContent };
+      h.hidden = vor; for (const d of zu) d.open = false; return o; })()`);
+    if (flag.ueber || flag.b < 44 || flag.h < 44 || !flag.adresse?.startsWith('chrome://flags/#')) befunde.push(`Flag-Anleitung: ${JSON.stringify(flag)}`);
     await b.klick('#btn-map-lernen', 0);
     await b.warte(offen('#dlg-mapping')); await sleep(300);
     const lern = () => b.ev(`(() => { const d = document.querySelector('#dlg-mapping'), r = d.getBoundingClientRect();

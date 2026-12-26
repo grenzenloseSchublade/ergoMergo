@@ -101,14 +101,21 @@ const CH_ASYNC = '00000002-19ca-4651-86e5-fa29dcdd09d1';   // Notifications (Tas
 const CH_SYNC_RX = '00000003-19ca-4651-86e5-fa29dcdd09d1'; // Write (Handshake)
 const CH_SYNC_TX = '00000004-19ca-4651-86e5-fa29dcdd09d1'; // Indications (Antworten)
 
+// Herstellerdaten im Advertisement: Firma Zwift, erstes Byte = Gerätetyp
+// (Makinolo „Zwift Ride protocol", BikeControl constants.dart)
+const ZWIFT_FIRMA = 0x094a;
+const PAD_TYP = { rechts: 7, links: 8 };
+
 const RIDE_ON = new TextEncoder().encode('RideOn');
 
-// Flanken-Entprellung ÜBER alle Instanzen geteilt: sind beide Lenker-Pads
-// verbunden und das rechte relayed die linken Tasten zusätzlich, kommt
-// dieselbe Taste doppelt an — einmal pro Verbindung. bit → {t, quelle}.
+// Linkes und rechtes Pad sind zwei eigene Bluetooth-Geräte und werden einzeln
+// gekoppelt. Manche Quellen (Makinolo, BikeControl) beschreiben, dass das linke
+// Pad die Tasten des rechten mitschickt; am Gerät des Nutzers ist das nicht so.
+// Flanken-Entprellung ÜBER alle Instanzen geteilt: leitet eine Firmware doch
+// weiter, kommt dieselbe Taste doppelt an — einmal pro Verbindung. bit → {t, quelle}.
 const letzteFlanke = new Map();
 const PRELL_GLEICHE_QUELLE_MS = 50;    // Geräte-Prellen
-const PRELL_ANDERE_QUELLE_MS = 150;    // Relay-Doppel des zweiten Pads
+const PRELL_ANDERE_QUELLE_MS = 150;    // dieselbe Taste über das zweite Pad
 
 // Halten = Wiederholen, nur für die Watt-Aktionen — Block vor/zurück und
 // STOPP feuern bewusst nie doppelt. Tasten und Paddles im selben festen Takt
@@ -123,7 +130,22 @@ const HALTEN_MAX_MS = 10000;
 export class ZwiftController extends EventTarget {
   // Geräteauswahl (Chooser) für den GeraeteManager — Services hier, damit
   // eine neue UUID nur an EINER Stelle ergänzt wird
-  static CHOOSER = { filters: [{ namePrefix: 'Zwift' }], optionalServices: [SERVICE_ALT, SERVICE_FC82] };
+  static CHOOSER = { filters: [{ namePrefix: 'Zwift' }], optionalServices: [SERVICE_ALT, SERVICE_FC82],
+    optionalManufacturerData: [ZWIFT_FIRMA] };
+  // Nur das Pad einer Seite: beide heißen gleich, im Funk-Steckbrief
+  // unterscheidet sie das erste Byte der Herstellerdaten. Am Gerät ungetestet —
+  // GeraeteManager.koppel fällt deshalb auf CHOOSER zurück
+  static chooserFuer(seite) {
+    return { ...this.CHOOSER, filters: [{ manufacturerData: [{ companyIdentifier: ZWIFT_FIRMA, dataPrefix: new Uint8Array([PAD_TYP[seite]]) }] }] };
+  }
+  // Seite aus den Herstellerdaten eines Advertisements (Map Firma → DataView)
+  static seiteAus(manufacturerData) {
+    const d = manufacturerData?.get(ZWIFT_FIRMA);
+    return d?.byteLength ? Object.keys(PAD_TYP).find(s => PAD_TYP[s] === d.getUint8(0)) ?? null : null;
+  }
+
+  seite = null;                 // 'links' | 'rechts' | null (noch unbekannt) — setzt der GeraeteManager
+  gemeldet = new Set();         // Seiten, deren Tasten über diese Verbindung kamen
 
   #device = null;
   #clickState = { plus: false, minus: false };
@@ -153,7 +175,9 @@ export class ZwiftController extends EventTarget {
   }
   aktionen(bit) { return this.#jeBit.get(bit) ?? []; }
 
-  get istRide() { return (this.#device?.name ?? '').includes('Ride'); }
+  // Die Pads melden sich als „Zwift Ride" oder „Zwift SF2"
+  get istRide() { return !!this.seite || /Ride|SF2/.test(this.#device?.name ?? ''); }
+  get istClick() { return !this.istRide && /Click/.test(this.#device?.name ?? ''); }
   get deviceName() { return this.#device?.name ?? null; }
   get device() { return this.#device; }
 
@@ -302,8 +326,8 @@ export class ZwiftController extends EventTarget {
         this.#paddleLos(ort, p);
       }
       if (betrag < PADDLE_AN) continue;
-      // eigen = diese Verbindung hat den Druck gemeldet; das rechte Paddle
-      // kommt zusätzlich über das linke Pad an und würde sonst doppelt loggen
+      // eigen = diese Verbindung hat den Druck gemeldet; käme das Paddle
+      // zusätzlich über das andere Pad an, würde es sonst doppelt loggen
       const eigen = this.#taste(bit, ` — Rohwert ${wert}`, true);
       this.#paddle.set(ort, { richtung, bit, spitze: wert, eigen });
     }
@@ -338,7 +362,7 @@ export class ZwiftController extends EventTarget {
 
   // Wiederholung starten, solange die Taste gehalten wird. Nur die Instanz,
   // deren Flanke die Entprellung gewonnen hat, kommt hier an — ein zweites
-  // (relayendes) Pad wiederholt also nicht doppelt.
+  // Pad, das dieselbe Taste meldet, wiederholt also nicht doppelt.
   #halteFest(taste, aktion, paddle = false) {
     if (!WIEDERHOLBAR.has(aktion)) return;
     if (!(paddle ? this.halten.paddles : this.halten.tasten)) return;

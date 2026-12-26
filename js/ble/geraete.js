@@ -8,7 +8,7 @@ import { getSettings, setSetting } from '../storage.js';
 import { logInfo, logWarn } from '../logger.js';
 import { FTMS } from './ftms.js';
 import { HeartRate } from './hr.js';
-import { ZwiftController } from './zwift-controller.js';
+import { ZwiftController, tasteInfo } from './zwift-controller.js';
 
 export const kannMerken = () => !!navigator.bluetooth?.getDevices;
 
@@ -63,19 +63,30 @@ async function verbindeBekanntes(device, timeoutMs = 4000) {
 }
 
 // Rolle: 'trainer' | 'hr' | 'controller'.
-// controller hält bis zu ZWEI Geräte (Zwift-Lenker = linkes + rechtes Pad).
+// controller hält bis zu ZWEI Geräte: linkes und rechtes Pad des Zwift-Lenkers
+// sind eigene Bluetooth-Geräte. seite ('links' | 'rechts') steht am Eintrag,
+// sobald sie bekannt ist.
 export function eintraegeVon(geraete, rolle) {
   const e = geraete?.[rolle];
   if (!e) return [];
   return Array.isArray(e) ? e : [e];          // Migration: Alt-Objekt → Liste
 }
 
-async function merkeGeraet(rolle, device, extra = {}) {
+// Lenker: höchstens zwei Pads. verbunden/erreichbar = IDs der Einträge, die
+// gerade verbunden bzw. ohne Geräteauswahl erreichbar sind. Ohne dauerhafte
+// Berechtigung vergibt Chrome je Sitzung neue IDs — tote Einträge (und alte
+// derselben Seite) blockierten sonst den Platz des zweiten Pads
+async function merkeGeraet(rolle, device, extra = {}, { verbunden = new Set(), erreichbar = new Set() } = {}) {
   const s = await getSettings();
   const geraete = { ...(s.geraete ?? {}) };
   const neu = { id: device.id, name: device.name ?? null, ...extra };
   if (rolle === 'controller') {
-    const liste = eintraegeVon(geraete, rolle).filter(e => e.id !== device.id);
+    const alle = eintraegeVon(geraete, rolle);
+    neu.seite ??= alle.find(e => e.id === device.id)?.seite;
+    if (!neu.seite) delete neu.seite;
+    const andere = alle.filter(e => e.id !== device.id);
+    const liste = [...andere.filter(e => !verbunden.has(e.id) && erreichbar.has(e.id) && !(neu.seite && e.seite === neu.seite)),
+      ...andere.filter(e => verbunden.has(e.id))];
     geraete[rolle] = [...liste, neu].slice(-2);   // maximal zwei Pads
   } else {
     geraete[rolle] = neu;
@@ -97,6 +108,25 @@ async function vergissGeraet(rolle) {
 // Verbindungen leben im Pool über Fahrten hinweg, bis der Nutzer trennt.
 
 // Chooser-Filter leben bei den Clients (Services an EINER Stelle)
+const ANDERE_SEITE = { links: 'rechts', rechts: 'links' };
+const ALLE_ZEIGEN_MS = 30000;     // so lange zeigt der nächste Tipp nach leerer Seiten-Auswahl alle Zwift-Geräte
+const STECKBRIEF_MS = 1500;       // Wartezeit auf die Herstellerdaten beim Koppeln
+
+// Seite eines gewählten Pads aus seinem Advertisement lesen (best effort: nur
+// wo der Browser watchAdvertisements kann). Vor dem Verbinden — danach funkt
+// das Pad keine Advertisements mehr
+async function leseSeite(device) {
+  if (!device.watchAdvertisements || device.gatt.connected) return null;
+  const ctrl = new AbortController();
+  try {
+    return await new Promise(resolve => {
+      setTimeout(() => resolve(null), STECKBRIEF_MS);
+      device.addEventListener('advertisementreceived', e => resolve(ZwiftController.seiteAus(e.manufacturerData)), { once: true, signal: ctrl.signal });
+      device.watchAdvertisements({ signal: ctrl.signal }).catch(() => resolve(null));
+    });
+  } finally { ctrl.abort(); }
+}
+
 const CHOOSER_FILTER = { trainer: FTMS.CHOOSER, hr: HeartRate.CHOOSER, controller: ZwiftController.CHOOSER };
 
 class GeraeteManager extends EventTarget {
@@ -104,6 +134,7 @@ class GeraeteManager extends EventTarget {
   #verbindet = new Map();   // rolle → laufendes verbinde()-Promise (wird geteilt)
   #watchdog = null;
   #snapshot = '';
+  #alleZeigenBis = 0;       // Lenker: bis dahin zeigt die Auswahl alle Zwift-Geräte statt nur der fehlenden Seite
   #sessionAktiv = false;    // Fahrt läuft → Trainer darf/soll selbst reconnecten
   #generation = { trainer: 0, hr: 0, controller: 0 };   // trenne() zählt hoch → laufendes verbinde() verwirft sein Ergebnis
 
@@ -163,13 +194,59 @@ class GeraeteManager extends EventTarget {
     return eintraegeVon((await getSettings()).geraete, rolle);
   }
 
-  // 'fehlt' | 'gemerkt' | 'verbindet' | 'verbunden'
+  // Gemerkte Einträge ohne stehende Verbindung
+  async offene(rolle) {
+    const ids = new Set(this.clients(rolle).map(c => c.device?.id));
+    return (await this.gemerkte(rolle)).filter(e => !ids.has(e.id));
+  }
+
+  // 'fehlt' | 'gemerkt' | 'verbindet' | 'teilweise' (Lenker: 1 von 2 Pads) | 'verbunden'
   async status(rolle) {
-    if (this.clients(rolle).length) return 'verbunden';
+    const n = this.clients(rolle).length;
+    if (n && (rolle !== 'controller' || n >= (await this.gemerkte(rolle)).length)) return 'verbunden';
     if (this.#verbindet.has(rolle)) return 'verbindet';
+    if (n) return 'teilweise';
     // FTMS-interner Reconnect (Session): ehrlich „verbindet" statt „gemerkt"
     if (rolle === 'trainer' && this.#clients.trainer.some(c => c.verbindetNeu)) return 'verbindet';
     return (await this.gemerkte(rolle)).length ? 'gemerkt' : 'fehlt';
+  }
+
+  // Zustand des Lenkers je Seite: { links, rechts } je 'verbunden' | 'verbindet' |
+  // 'aus' — oder null, wenn es keine Seiten zu zeigen gibt: Zwift Click, nichts
+  // gekoppelt oder ein einzelnes Pad, dessen Seite noch niemand kennt.
+  // Zwei verbundene Pads sind immer beide Seiten
+  async padSeiten() {
+    const clients = this.clients('controller');
+    const offen = await this.offene('controller');
+    if (clients.some(c => c.istClick) || offen.some(e => /Click/.test(e.name ?? ''))) return null;
+    const seitenVon = c => [c.seite, ...(c.gemeldet ?? [])].filter(Boolean);
+    const da = new Set(clients.length > 1 ? ['links', 'rechts'] : clients.flatMap(seitenVon));
+    if (!da.size && (clients.length || !offen.some(e => e.seite))) return null;
+    const laeuft = this.#verbindet.has('controller');
+    const zustand = s => da.has(s) ? 'verbunden' : laeuft && offen.some(e => !e.seite || e.seite === s) ? 'verbindet' : 'aus';
+    return { links: zustand('links'), rechts: zustand('rechts') };
+  }
+
+  // Welche Seite fehlt noch? null = unbekannt oder keine
+  async #fehlendeSeite() {
+    const clients = this.clients('controller');
+    if (clients.length > 1) return null;
+    const bekannt = clients[0]?.seite ?? (clients.length ? null : (await this.gemerkte('controller')).find(e => e.seite)?.seite);
+    return ANDERE_SEITE[bekannt] ?? null;
+  }
+
+  // Taste verrät die Seite des Pads: einmal lernen und am Eintrag merken
+  async #lerneSeite(client, bit) {
+    const seite = client.istRide ? tasteInfo(bit)?.seite : null;
+    if (!seite || client.gemeldet.has(seite)) return;
+    client.gemeldet.add(seite);
+    if (!client.seite && !this.clients('controller').some(c => c !== client && c.seite === seite)) {
+      client.seite = seite;
+      const geraete = (await getSettings()).geraete ?? {};
+      await setSetting('geraete', { ...geraete,
+        controller: eintraegeVon(geraete, 'controller').map(e => e.id === client.device?.id ? { ...e, seite } : e) });
+    }
+    this.#change();
   }
 
   // Gemerkte Einträge, die Chrome noch kennt (getDevices) — schnell, braucht
@@ -187,25 +264,41 @@ class GeraeteManager extends EventTarget {
   // (Start, Fahrbildschirm, Geräte-Leiste, Lern-Modus). Muss aus einer
   // frischen User-Geste kommen — der Chooser braucht sie. auswahl=true
   // erzwingt den Chooser (z. B. zweiter Tap nach Fehlschlag).
-  // Ergebnis: { ergebnis: 'verbunden' | 'gekoppelt' | 'schlaeft' | 'abgebrochen',
-  //             grund: null | 'keinMerken' | 'nichtAutorisiert' }
+  // Ergebnis: { ergebnis: 'verbunden' | 'gekoppelt' | 'schonDa' | 'teilweise' |
+  //                       'schlaeft' | 'abgebrochen',
+  //             grund: null | 'keinMerken' | 'nichtAutorisiert', seite?, alleBeimNaechsten? }
+  // schonDa = das gewählte Pad war schon verbunden; teilweise = ein Pad fehlt noch;
+  // alleBeimNaechsten = die Auswahl zeigte nur eine Seite, der nächste Tipp zeigt alle
+  // Steht beim Lenker schon ein Pad, geht es nur um das fehlende.
   // vorAuswahl(grund): wird direkt vor dem Chooser aufgerufen (Hinweis, warum
   // er erscheint)
   async verbindeOderKoppel(rolle, { auswahl = false, vorAuswahl = null } = {}) {
     const gemerkt = (await this.gemerkte(rolle)).length > 0;
-    const autorisiert = gemerkt && (await this.autorisiert(rolle)).length > 0;
+    const offene = new Set((await this.offene(rolle)).map(e => e.id));
+    const autorisiert = gemerkt && (!offene.size || (await this.autorisiert(rolle)).some(e => offene.has(e.id)));
     if (auswahl || !autorisiert) {
       const grund = !gemerkt || auswahl ? null : kannMerken() ? 'nichtAutorisiert' : 'keinMerken';
       vorAuswahl?.(grund);
+      const vorher = new Set(this.clients(rolle).map(c => c.device?.id));
+      const fehlt = rolle === 'controller' ? await this.#fehlendeSeite() : null;
+      const seite = Date.now() < this.#alleZeigenBis ? null : fehlt;
+      let client;
       try {
-        await this.koppel(rolle);
+        client = await this.koppel(rolle, { seite });
       } catch (err) {
-        if (err.name === 'NotFoundError') return { ergebnis: 'abgebrochen', grund };
-        throw err;
+        if (err.name !== 'NotFoundError') throw err;
+        if (seite) this.#alleZeigenBis = Date.now() + ALLE_ZEIGEN_MS;
+        return { ergebnis: 'abgebrochen', grund, seite, alleBeimNaechsten: !!seite };
       }
+      if (rolle === 'controller' && vorher.has(client.device?.id)) return { ergebnis: 'schonDa', grund };
+      this.#alleZeigenBis = 0;
       return { ergebnis: 'gekoppelt', grund };
     }
     const n = await this.verbinde(rolle);
+    if (n && rolle === 'controller') {
+      const fehlend = await this.offene(rolle);
+      if (fehlend.length) return { ergebnis: 'teilweise', grund: null, seite: fehlend[0].seite ?? null };
+    }
     return { ergebnis: n ? 'verbunden' : 'schlaeft', grund: null };
   }
 
@@ -228,11 +321,26 @@ class GeraeteManager extends EventTarget {
   }
 
   // Chooser öffnen (braucht User-Geste), Gerät merken und direkt verbinden.
-  async koppel(rolle) {
-    const device = await navigator.bluetooth.requestDevice(CHOOSER_FILTER[rolle]);
+  // seite: nur das Lenker-Pad dieser Seite anbieten
+  async koppel(rolle, { seite = null } = {}) {
+    let device;
+    try {
+      device = await navigator.bluetooth.requestDevice(seite ? ZwiftController.chooserFuer(seite) : CHOOSER_FILTER[rolle]);
+    } catch (err) {
+      // Browser kennt den Filter nach Herstellerdaten nicht: alle zeigen (die
+      // Geste gilt noch, der Fehler kommt vor dem Öffnen der Auswahl)
+      if (!seite || err.name === 'NotFoundError') throw err;
+      logWarn('geraete', 'Auswahl nach Seite nicht möglich — zeige alle', err.message);
+      seite = null;
+      device = await navigator.bluetooth.requestDevice(CHOOSER_FILTER[rolle]);
+    }
+    if (rolle === 'controller') {
+      const bekannt = (await this.gemerkte(rolle)).find(e => e.id === device.id)?.seite;
+      seite ??= bekannt ?? await leseSeite(device);
+    }
     let client;
     try {
-      client = await this.#verbindeClient(rolle, device);
+      client = await this.#verbindeClient(rolle, device, seite);
     } catch (err) {
       // Fehlender Dienst heißt ebenfalls NotFoundError, darf aber nicht als
       // abgebrochener Chooser gelten: gewählt wurde ja. Der Filter lässt
@@ -243,12 +351,15 @@ class GeraeteManager extends EventTarget {
       }
       throw new Error('Gewähltes Gerät passt nicht — ihm fehlt der nötige Dienst');
     }
-    await merkeGeraet(rolle, device, rolle === 'trainer' && client.firmware ? { fw: client.firmware } : {});
+    await merkeGeraet(rolle, device, rolle === 'trainer' && client.firmware ? { fw: client.firmware }
+      : client.seite ? { seite: client.seite } : {}, rolle === 'controller' ? {
+        verbunden: new Set(this.clients(rolle).map(c => c.device?.id)),
+        erreichbar: new Set((await this.autorisiert(rolle)).map(e => e.id)) } : {});
     this.#change();
     return client;
   }
 
-  async #verbindeClient(rolle, device) {
+  async #verbindeClient(rolle, device, seite = null) {
     const settings = await getSettings();
     // Vorgänger desselben Geräts ZUERST entwaffnen (Listener/Timer weg), aber
     // OHNE GATT-Trennung: Clients gleicher device.id teilen sich die physische
@@ -260,6 +371,11 @@ class GeraeteManager extends EventTarget {
     this.#clients[rolle] = this.#clients[rolle].filter(c => c.device?.id !== device.id);
     const client = this.#neuerClient(rolle, settings);
     if (rolle === 'trainer') client.autoReconnect = this.#sessionAktiv;
+    if (rolle === 'controller') {
+      client.seite = seite;
+      client.addEventListener('button', e => this.#lerneSeite(client, e.detail)
+        .catch(err => logWarn('geraete', 'Seite des Pads nicht gemerkt', err.message)));
+    }
     await client.connect(device);
     const raus = () => {
       client.disconnect({ gatt: false });      // Listener der Leiche lösen
@@ -303,7 +419,7 @@ class GeraeteManager extends EventTarget {
         const device = await findeGemerktesGeraet(eintrag.id);
         if (!device) continue;
         await verbindeBekanntes(device);
-        const client = await this.#verbindeClient(rolle, device);
+        const client = await this.#verbindeClient(rolle, device, eintrag.seite ?? null);
         if (gen !== this.#generation[rolle]) {
           // Während des Aufbaus getrennt/vergessen: Ergebnis verwerfen
           client.disconnect();

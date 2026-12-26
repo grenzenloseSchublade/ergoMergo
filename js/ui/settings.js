@@ -86,7 +86,7 @@ export async function openSettings({ nachSpeichern } = {}) {
     for (const [rolle, label] of rollen) {
       const eintraege = eintraegeVon(geraete, rolle);
       const li = document.createElement('li');
-      const namen = eintraege.map(e => `${esc(e.name ?? e.id)}${e.fw ? ` <span class="g-fw">FW ${esc(e.fw)}</span>` : ''}`).join(' + ');
+      const namen = eintraege.map(e => `${esc(e.name ?? e.id)}${e.seite ? ` (${esc(e.seite)})` : ''}${e.fw ? ` <span class="g-fw">FW ${esc(e.fw)}</span>` : ''}`).join(' + ');
       li.innerHTML = `
         <span class="g-icon">${GL_ICONS[rolle]}</span>
         <span class="g-info">
@@ -321,7 +321,8 @@ async function lerneTasten(zeigeMap) {
     // Dieselbe Entscheidung wie überall: verbinden oder — ohne Berechtigung —
     // Geräteauswahl (Tap auf „Tasten zuordnen" ist die frische Geste). Steht
     // der Lenker schon und gibt es nichts ohne Chooser nachzuverbinden, reicht das
-    const genuegt = geraeteManager.clients('controller').length && !(await geraeteManager.autorisiert('controller')).length;
+    const offene = new Set((await geraeteManager.offene('controller')).map(e => e.id));
+    const genuegt = geraeteManager.clients('controller').length && !(await geraeteManager.autorisiert('controller')).some(e => offene.has(e.id));
     const r = genuegt ? { ergebnis: 'verbunden', grund: null } : await geraeteManager.verbindeOderKoppel('controller');
     if (fertig) return;                          // Abbruch — Pool behält die Verbindung
     if (r.ergebnis === 'abgebrochen') { ende(); return; }

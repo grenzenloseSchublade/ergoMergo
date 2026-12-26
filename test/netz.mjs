@@ -149,7 +149,7 @@ try {
     local: Object.keys(localStorage), session: Object.keys(sessionStorage),
     dbs: (await indexedDB.databases()).map(d => d.name), caches: await caches.keys() }))()`);
   const fremdeSpeicher = [
-    ...speicher.local.filter(k => !/^(uiState|rubrik-.+|seed-.+)$/.test(k)).map(k => 'localStorage ' + k),
+    ...speicher.local.filter(k => !/^(uiState|rubrik-.+|seed-.+|pipHinweis)$/.test(k)).map(k => 'localStorage ' + k),
     ...speicher.session.filter(k => !/^driftReload$/.test(k)).map(k => 'sessionStorage ' + k),
     ...(JSON.stringify(speicher.dbs) === '["ergomergo"]' ? [] : ['Datenbanken ' + speicher.dbs.join(', ')]),
     ...speicher.caches.filter(k => !/^ergomergo-v[\d.]+$/.test(k)).map(k => 'Cache ' + k)];

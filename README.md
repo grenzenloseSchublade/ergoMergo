@@ -65,6 +65,19 @@ dem Gerät.
 | Auswertung | Dauer, Ø/max/NP, IF/TSS, HF, Distanz (aus Trainer-Speed integriert, im ERG-Modus gangabhängig), Zeit in Zonen, Soll/Ist-Vergleich pro Block, Wochenbilanz, TCX-Export, Akkuverbrauch pro Fahrt |
 | Plattform | Installierbare PWA, offlinefähig, alles lokal in IndexedDB — kein Server, keine Cloud; Demo-Modus ohne Trainer (Button auf dem Startbildschirm) |
 
+## Neu in 3.7.1
+
+- **Zwift-Lenker, beide Pads:** Linkes und rechtes Pad sind eigene
+  Bluetooth-Geräte und werden einzeln gekoppelt; danach verbindet ein Tipp beide
+  gemerkten Pads. Fehlt eines („1/2“), verbindet der Knopf es nach, statt zu
+  trennen. Pads mit dem Namen „Zwift SF2“ werden jetzt als Ride erkannt.
+- **L/R-Punkte in der Fahrt:** Je ein Punkt zeigt, ob das linke und das rechte
+  Pad verbunden sind.
+- **Hinweis zum Hintergrund:** Die App erklärt, dass eine Fahrt im Hintergrund nur
+  mit Bild-in-Bild zuverlässig weiterläuft.
+- **Geräte dauerhaft merken:** Schritt-für-Schritt-Anleitung für die
+  Chrome-Einstellung unter Einstellungen → Geräte.
+
 ## Neu in 3.7
 
 - **Fahrt-Graph zeigt, wie gefahren wurde:** Links vom Cursor stehen die Blöcke
@@ -296,8 +309,22 @@ Kombination oben. iOS wird nicht unterstützt (kein Web Bluetooth in Safari).
 - **Linux:** Web Bluetooth hinter Flag: `chrome://flags/#enable-web-bluetooth`
   aktivieren. Scheitert das Pairing, den Trainer einmalig per `bluetoothctl`
   koppeln (`pair` + `trust`).
-- Optional überall: `chrome://flags/#enable-web-bluetooth-new-permissions-backend`
-  erspart die Geräteauswahl bei jedem Start (Schnellverbindung).
+- **Geräte dauerhaft merken (empfohlen):** einmalig in Chrome einschalten, sonst
+  musst du die Geräte nach jedem Start neu auswählen.
+  1. Adresse kopieren: `chrome://flags/#enable-web-bluetooth-new-permissions-backend`
+  2. In Chrome einen neuen Tab öffnen und die Adresse oben in die Adresszeile
+     einfügen. Ist ergoMergo als App installiert, dafür Chrome selbst öffnen: Die
+     App hat keine Adresszeile.
+  3. Beim markierten Eintrag „Default“ auf „Enabled“ stellen.
+  4. Unten auf „Relaunch“ tippen. Danach die Geräte in ergoMergo einmal neu koppeln.
+
+### Grenze: App im Hintergrund
+
+Ohne Bild-in-Bild hält Android die Seite im Hintergrund oft nach kurzer Zeit an.
+Der Trainer bleibt dann beim letzten Wattziel, Blockwechsel kommen nicht an und
+die verpasste Zeit wird nur geschätzt. Vor dem App-Wechsel deshalb Bild-in-Bild
+öffnen (Knopf oben in der Fahrt). Im Test lief die Fahrt damit durch; garantieren
+kann die App es nicht, darüber entscheidet das System.
 
 ## Workouts nach Zeit & Typ
 
@@ -320,7 +347,9 @@ Komplett-Backup als JSON (Einstellungen → Sicherung) und TCX-Export je Fahrt.
 
 Einmal verbundene Geräte (Trainer, HF-Gurt, Zwift Click/Ride) werden gemerkt;
 mit persistenten Web-Bluetooth-Berechtigungen verbindet die App beim Start ohne
-Geräteauswahl, HF-Gurt und Controller automatisch mit. Zwift-Ride-Tasten werden
+Geräteauswahl, HF-Gurt und Controller automatisch mit. Linkes und rechtes Pad des Zwift Ride
+sind eigene Bluetooth-Geräte: erst eines koppeln, dann über „+ 2. Pad“ das
+andere. In der Fahrt zeigen zwei Punkte (L/R), welches verbunden ist. Zwift-Ride-Tasten werden
 in Einstellungen → Geräte → „Tasten zuordnen" interaktiv belegt (+/−, Block
 vor/zurück, STOPP), je Aktion auch mehrere Tasten; ist von einem Paddle nur
 eine Richtung belegt, wirkt es in beide. Ab Werk: Watt hoch = beide Paddles

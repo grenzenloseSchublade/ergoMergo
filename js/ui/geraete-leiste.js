@@ -18,6 +18,17 @@ export const GL_ICONS = {
 };
 export const GL_ROLLEN = [['trainer', 'Trainer'], ['hr', 'Herzgurt'], ['controller', 'Lenker']];
 
+function zusatz(text, titel, zustand, onclick) {
+  const b = document.createElement('button');
+  Object.assign(b, { type: 'button', className: 'zusatz', textContent: text, title: titel, onclick });
+  b.dataset.zustand = zustand;
+  return b;
+}
+function trenne(rolle, label) {
+  geraeteManager.trenne(rolle);
+  toast(`${label} getrennt`);
+}
+
 let glKette = Promise.resolve();
 export function zeichneGeraeteLeiste() {
   // Serialisiert + atomar (Fragment): parallele Aufrufe (Boot, goHome,
@@ -39,30 +50,21 @@ async function zeichneGeraeteLeisteInner() {
     btn.dataset.zustand = status;
     const name = eintraege.length === 1 ? (eintraege[0].name ?? label)
       : eintraege.length === 2 ? `${label} (2 Pads)` : label;
-    const anz = geraeteManager.clients(rolle).length;
-    btn.innerHTML = `${GL_ICONS[rolle]}<i class="dot"></i>${status === 'fehlt' ? `+ ${label}` : esc(name)}${eintraege.length === 2 && status === 'verbunden' && anz < 2 ? ' · 1/2' : ''}`;
-    btn.title = { fehlt: `${label} koppeln`, gemerkt: `${name} verbinden`, verbindet: 'verbindet …', verbunden: `${name} trennen` }[status];
-    btn.setAttribute('aria-label', `${label}: ${{ fehlt: 'nicht gekoppelt', gemerkt: 'nicht verbunden', verbindet: 'verbindet', verbunden: 'verbunden' }[status]}`);
+    btn.innerHTML = `${GL_ICONS[rolle]}<i class="dot"></i>${status === 'fehlt' ? `+ ${label}` : esc(name)}${status === 'teilweise' ? ' · 1/2' : ''}`;
+    btn.title = { fehlt: `${label} koppeln`, gemerkt: `${name} verbinden`, verbindet: 'verbindet …', teilweise: 'Fehlendes Pad verbinden', verbunden: `${name} trennen` }[status];
+    btn.setAttribute('aria-label', `${label}: ${{ fehlt: 'nicht gekoppelt', gemerkt: 'nicht verbunden', verbindet: 'verbindet', teilweise: 'nur ein Pad verbunden, tippen verbindet das andere', verbunden: 'verbunden' }[status]}`);
     btn.onclick = async () => {
       if (status === 'verbindet') return;
-      if (status === 'verbunden') {
-        geraeteManager.trenne(rolle);
-        toast(`${label} getrennt`);
-        return;
-      }
+      if (status === 'verbunden') { trenne(rolle, label); return; }
       await verbindeMitRueckmeldung(rolle, label);
     };
     frag.append(btn);
     // Lenker mit nur einem gemerkten Pad: zweites direkt anbieten
     if (rolle === 'controller' && eintraege.length === 1 && status !== 'verbindet') {
-      const pad2 = document.createElement('button');
-      pad2.type = 'button';
-      pad2.className = 'zusatz';
-      pad2.dataset.zustand = 'fehlt';
-      pad2.textContent = '+ 2. Pad';
-      pad2.onclick = () => koppelMitRueckmeldung('controller', 'Zweites Pad');
-      frag.append(pad2);
+      frag.append(zusatz('+ 2. Pad', 'Andere Lenkerseite koppeln', 'fehlt', () => koppelMitRueckmeldung('controller', 'Zweites Pad')));
     }
+    // Ein Pad fehlt: der Chip verbindet nach, getrennt wird daneben
+    if (status === 'teilweise') frag.append(zusatz('Trennen', `${label} trennen`, 'gemerkt', () => trenne(rolle, label)));
   }
   wrap.replaceChildren(frag);
 }
@@ -70,25 +72,35 @@ geraeteManager.addEventListener('change', zeichneGeraeteLeiste);
 
 // Einheitliche Texte zum Ergebnis von geraeteManager.verbindeOderKoppel —
 // Home-Leiste, Fahrbildschirm, Lern-Modus und Fahrtstart sagen dasselbe
-export function geraeteHinweis(label, { ergebnis, grund }) {
+export const PAD_NAME = { links: 'Linkes Pad', rechts: 'Rechtes Pad' };
+export function geraeteHinweis(label, { ergebnis, grund, seite, alleBeimNaechsten }) {
+  if (alleBeimNaechsten) return `${PAD_NAME[seite]} nicht in der Liste? Pad wecken — nochmal tippen zeigt alle Zwift-Geräte`;
+  if (ergebnis === 'schonDa') return 'Dieses Pad ist schon verbunden — bitte das andere wählen';
+  if (ergebnis === 'teilweise') return `${PAD_NAME[seite] ?? 'Zweites Pad'} nicht erreichbar — wecken und nochmal tippen, dann erscheint die Auswahl`;
   if (ergebnis === 'schlaeft') return `${label} schläft — Gerät wecken (kurz bewegen/Pedal drehen) und erneut tippen`;
   if (grund === 'nichtAutorisiert') return `${label}: Berechtigung abgelaufen — bitte neu wählen`;
-  if (grund === 'keinMerken') return `${label}: Schnellverbinden braucht ein Chrome-Flag — Hinweis in den Einstellungen`;
+  if (grund === 'keinMerken') return `${label}: Chrome merkt sich Geräte noch nicht — Anleitung unter Einstellungen → Geräte`;
   return null;
 }
 
-// Verbinden (gemerkt) oder koppeln (Chooser) mit Toast-Rückmeldung
+// Verbinden (gemerkt) oder koppeln (Chooser) mit Toast-Rückmeldung. Nach einem
+// Fehlschlag am Lenker öffnet der nächste Tipp binnen 30 s die Geräteauswahl:
+// sie braucht eine frische Geste, die ist nach dem Warten verbraucht
+let auswahlBis = 0;
 async function verbindeMitRueckmeldung(rolle, label, optionen = {}) {
   try {
     const r = await geraeteManager.verbindeOderKoppel(rolle, {
+      auswahl: rolle === 'controller' && Date.now() < auswahlBis,
       ...optionen,
       vorAuswahl: grund => { const t = geraeteHinweis(label, { grund }); if (t) toast(t); },
     });
+    if (rolle === 'controller') auswahlBis = ['schlaeft', 'teilweise'].includes(r.ergebnis)
+      || (!optionen.auswahl && (r.alleBeimNaechsten || r.ergebnis === 'schonDa')) ? Date.now() + 30000 : 0;
     // Trainer ohne Leistungsvorgabe: das sagen statt „verbunden"
     if (rolle === 'trainer' && ['gekoppelt', 'verbunden'].includes(r.ergebnis)
       && geraeteManager.client('trainer')?.features?.powerTarget === false) toastErr(OHNE_ERG);
     else if (r.ergebnis === 'gekoppelt') toastOk(`${label} gekoppelt & verbunden`);
-    else if (r.ergebnis === 'schlaeft') toastErr(geraeteHinweis(label, r));
+    else if (['schlaeft', 'teilweise', 'schonDa'].includes(r.ergebnis) || r.alleBeimNaechsten) toastErr(geraeteHinweis(label, r));
     return r;
   } catch (err) {
     toastErr(`${label}: ${err.message}`);

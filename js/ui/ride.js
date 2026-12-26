@@ -19,7 +19,7 @@ import { logError } from '../logger.js';
 import { oeffneModal, nachAbbau } from '../navigation.js';
 import { toastErr } from './toast.js';   // nur fürs Fahrtende — danach ist die LED-Zeile weg
 
-import { geraeteHinweis } from './geraete-leiste.js';
+import { geraeteHinweis, PAD_NAME } from './geraete-leiste.js';
 import { CONTROLLER_AKTIONEN, istBelegbar } from './controller-aktionen.js';
 import { tasteInfo } from '../ble/zwift-controller.js';
 import { zeigeBelegung } from './lenker-karte.js';
@@ -88,6 +88,7 @@ export class RideScreen {
     this.render();
   }
 
+  #fehlendesPad = null;       // 'links' | 'rechts': Lenker verbunden, diese Seite nie gekoppelt
   #pip = null;                // Bild-in-Bild-Instanz (lazy)
   #led = null;                // Statuszeile als LED-Laufschrift
   #abos = [];                 // [target, typ, fn] — Listener auf langlebigen Pool-Clients
@@ -323,11 +324,12 @@ export class RideScreen {
   // Zustand eines Geräts an EINER Stelle für Symbol oben links und
   // Panel-Zeile (beide tragen data-geraet): Punkt/Farbe per CSS, Klartext
   // in der Zeile, aria-label an beiden
-  #zeigeGeraet(rolle, zustand) {
+  #zeigeGeraet(rolle, zustand, seiten = null) {
     this.#geraetZustand[rolle] = zustand;
+    if (rolle === 'controller') this.#zeigeSeiten(seiten);
     const verbunden = ['verbunden', 'teilweise'].includes(zustand);
-    const text = verbunden
-      ? `${this.#geraeteNamen(rolle)} · ${zustand === 'teilweise' ? 'nicht alle Pads — tippen' : 'verbunden'}`
+    const text = seiten ? this.#seitenText(seiten, zustand) : verbunden
+      ? `${this.#geraeteNamen(rolle)} · ${zustand === 'teilweise' ? 'nicht alle Pads — tippen' : this.#seiteUnbekannt(rolle) ? 'verbunden, Seite noch unbekannt' : 'verbunden'}`
       : rolle === 'trainer' && zustand === 'verbindet' ? 'verbindet neu …' : ZEILEN_TEXT[zustand];
     for (const el of this.root.querySelectorAll(`[data-geraet="${rolle}"]`)) {
       el.dataset.zustand = zustand;
@@ -337,6 +339,30 @@ export class RideScreen {
     }
   }
 
+  // Einzelnes Lenker-Pad, das seine Seite noch nicht verraten hat (die erste Taste tut es)
+  #seiteUnbekannt(rolle) {
+    return rolle === 'controller' && geraeteManager.clients(rolle).some(c => c.istRide && !c.seite);
+  }
+
+  // Lenker mit bekannten Seiten: je Pad ein Punkt mit L bzw. R. Sonst (Zwift
+  // Click, Seite noch unbekannt) der eine Punkt wie bei den anderen Geräten
+  #zeigeSeiten(seiten) {
+    const knopf = this.$('#btn-click');
+    knopf.toggleAttribute('data-seiten', !!seiten);
+    for (const p of knopf.querySelectorAll('[data-pad-seite]')) p.dataset.pad = seiten?.[p.dataset.padSeite] ?? 'aus';
+  }
+
+  #seitenText(seiten, zustand) {
+    const { links, rechts } = seiten;
+    if (links === rechts && links === 'verbunden') return 'links und rechts verbunden';
+    // Kurz: die Panel-Zeile bleibt einzeilig
+    if (links === 'verbunden' || rechts === 'verbunden') {
+      const [da, fehlt] = links === 'verbunden' ? ['links', 'rechts'] : ['rechts', 'links'];
+      return seiten[fehlt] === 'verbindet' ? `${da} da, ${fehlt} verbindet …` : `nur ${da} verbunden — tippen`;
+    }
+    return ZEILEN_TEXT[zustand];
+  }
+
   #geraeteNamen(rolle) {
     if (rolle === 'trainer') return this.session.ftms.deviceName ?? 'Trainer';
     if (rolle === 'hr' && this.session.ftms.istDemo) return 'Demo-Herzgurt';
@@ -344,16 +370,16 @@ export class RideScreen {
   }
 
   async #aktualisiereGeraet(rolle) {
-    let zustand;
+    let zustand, seiten = null;
     if (rolle === 'hr' && this.session.ftms.istDemo) zustand = 'verbunden';   // Demo: simulierter Gurt
     else {
       zustand = await geraeteManager.status(rolle);
-      if (zustand === 'verbunden' && rolle === 'controller'
-        && geraeteManager.clients(rolle).length < (await geraeteManager.gemerkte(rolle)).length) zustand = 'teilweise';
+      if (rolle === 'controller') seiten = await geraeteManager.padSeiten();
     }
     if (this.#tot) return;
     const vorher = this.#geraetZustand[rolle];
-    this.#zeigeGeraet(rolle, zustand);
+    this.#zeigeGeraet(rolle, zustand, seiten);
+    this.#fehlendesPad = seiten && zustand === 'verbunden' ? ['links', 'rechts'].find(s => seiten[s] === 'aus') ?? null : null;
     const verloren = ['verbunden', 'teilweise'].includes(vorher) && ['gemerkt', 'fehlt'].includes(zustand);
     // Neu verbunden (nicht schon beim Fahrtstart): kurz bestätigen
     if (vorher && !['verbunden', 'teilweise'].includes(vorher) && zustand === 'verbunden')
@@ -419,15 +445,26 @@ export class RideScreen {
       const tipp = async () => {
         const zustand = this.#geraetZustand[rolle];
         if (zustand === 'verbindet') return;
-        if (zustand === 'verbunden') { this.#info(`${this.#geraeteNamen(rolle)} verbunden`); return; }
+        const nochmal = Date.now() < this.#koppelFallback[rolle];
+        if (zustand === 'verbunden' && !(rolle === 'controller' && this.#fehlendesPad && nochmal)) {
+          // Die Geräteauswahl legt sich über die Fahrt: erst ansagen, der zweite Tipp öffnet sie
+          if (rolle === 'controller' && this.#fehlendesPad) {
+            this.#koppelFallback[rolle] = Date.now() + 30000;
+            this.#info(`${PAD_NAME[this.#fehlendesPad]} fehlt — nochmal tippen zum Koppeln`);
+          } else this.#info(`${this.#geraeteNamen(rolle)} verbunden`);
+          return;
+        }
         if (!navigator.bluetooth) { this.#info('Kein Web Bluetooth in diesem Browser', 'err'); return; }
         try {
           const r = await geraeteManager.verbindeOderKoppel(rolle, {
-            auswahl: Date.now() < this.#koppelFallback[rolle],
+            auswahl: nochmal,
             vorAuswahl: grund => { const t = geraeteHinweis(label, { grund }); if (t) this.#info(t, 'err'); },
           });
           this.#koppelFallback[rolle] = 0;
-          if (r.ergebnis === 'schlaeft') {
+          if (r.alleBeimNaechsten || ['teilweise', 'schonDa'].includes(r.ergebnis)) {
+            this.#koppelFallback[rolle] = Date.now() + 30000;
+            this.#info(geraeteHinweis(label, r), 'err');
+          } else if (r.ergebnis === 'schlaeft') {
             // Zweiter Tap innerhalb von 30 s öffnet die Geräteauswahl —
             // so ist ein in der Fahrt verlorenes Pad wieder einfangbar
             this.#koppelFallback[rolle] = Date.now() + 30000;
@@ -635,6 +672,17 @@ export class RideScreen {
     };
   }
 
+  // Einmal je Gerät, bei der ersten echten Fahrt: ohne Bild-in-Bild hält Android
+  // die Seite im Hintergrund an. Dauerhaft steht es in den Einstellungen
+  #hinweisHintergrund() {
+    if (this.session.ftms.istDemo) return;
+    try {
+      if (localStorage.getItem('pipHinweis')) return;
+      localStorage.setItem('pipHinweis', '1');
+    } catch { return; }                       // nicht merkbar: lieber still als bei jeder Fahrt
+    this.hinweis('Tipp: Vor dem App-Wechsel Bild-in-Bild öffnen, sonst kann die Fahrt anhalten');
+  }
+
   #bindPip() {
     // Nur anbieten, wenn der Browser es kann. arm() hält den Stream scharf
     // und registriert den Auto-PiP-Handler — Chrome kann das Fenster dann
@@ -656,6 +704,7 @@ export class RideScreen {
     this.#pip.onAuto = () => zeige(true);
     const daten = () => this.#pipDaten();
     this.#pip.arm(daten);
+    this.#hinweisHintergrund();
     // Der Tipp ist die Nutzergeste, die requestPictureInPicture braucht
     knopf.onclick = async () => {
       try {

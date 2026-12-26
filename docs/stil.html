@@ -338,6 +338,15 @@
     zustaende.append(zeile);
   }
 
+  // Lenker: je Pad ein Punkt
+  for (const [l, r, t] of [['verbunden', 'verbunden', 'beide Pads verbunden'], ['verbunden', 'aus', 'nur links'], ['verbunden', 'verbindet', 'rechts verbindet']]) {
+    const zeile = el('div', 'muster');
+    const kopf = el('button', 'kopf-geraet', `<small class="pad-seite">L</small><i class="dot" data-pad="${l}"></i><span>${svgIcon('gamepad')}</span><i class="dot" data-pad="${r}"></i><small class="pad-seite">R</small>`);
+    Object.assign(kopf.dataset, { geraet: 'controller', seiten: '', zustand: 'verbunden' });
+    zeile.append(el('code', '', t), kopf);
+    zustaende.append(zeile);
+  }
+
   montiereIcons();
   new LedZeile(document.querySelector('#led-1')).setze('Block übersprungen', '', { durchlaeufe: Infinity });
   new LedZeile(document.querySelector('#led-2')).setze('Demo-Herzgurt verbunden', 'ok', { durchlaeufe: Infinity });

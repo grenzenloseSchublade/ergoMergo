@@ -1019,6 +1019,117 @@ try {
   soll('Gerät ohne Dienst: eigene Meldung statt „abgebrochen", kein offener Link', [geraet.ohneDienst, geraet.ohneDienstLink], ([t, l]) => /passt nicht/.test(t) && l === 'false,true');
   soll('Chooser abgebrochen bleibt „abgebrochen"', geraet.chooserAbbruch, 'abgebrochen');
 
+  // Lenker: zwei eigene Bluetooth-Geräte (links/rechts), einzeln gekoppelt
+  await b.geh(srv.url, 1500);
+  await b.ev(`(async () => {
+    const { geraeteManager: g } = await import('./js/ble/geraete.js'), st = await import('./js/storage.js');
+    const varint = v => { const o = []; while (v >= 128) { o.push((v & 127) | 128); v = Math.floor(v / 128); } o.push(v); return o; };
+    const pad = (id, name, typ) => {
+      const ch = (uuid, properties) => Object.assign(new EventTarget(), { uuid, properties, startNotifications: async () => {}, writeValueWithResponse: async () => {} });
+      const a = ch('00000002-19ca-4651-86e5-fa29dcdd09d1', { notify: true });
+      const chars = [a, ch('00000003-19ca-4651-86e5-fa29dcdd09d1', { write: true })];
+      const d = Object.assign(new EventTarget(), { id, name, typ, wach: true, gatt: { connected: false,
+        connect: async () => { if (!d.wach) throw new Error('schläft'); d.gatt.connected = true;
+          return { getPrimaryService: async () => ({ uuid: 't', getCharacteristics: async () => chars }) }; },
+        disconnect: () => { if (d.gatt.connected) { d.gatt.connected = false; d.dispatchEvent(new Event('gattserverdisconnected')); } } } });
+      d.taste = bit => { for (const m of [~(1 << bit) >>> 0, 0xffffffff]) { a.value = new DataView(new Uint8Array([0x23, 0x08, ...varint(m)]).buffer);
+        a.dispatchEvent(new Event('characteristicvaluechanged')); } };
+      return d;
+    };
+    const L = pad('L', 'Zwift Ride', 8), R = pad('R', 'Zwift SF2', 7), K = pad('K', 'Zwift Click', 9);
+    const blue = navigator.bluetooth;
+    window.__lk = { g, st, L, R, K, bekannt: [], wahl: null, filter: [] };
+    blue.getDevices = async () => __lk.bekannt;
+    // Auswahl wie im Browser: Seiten-Filter lässt nur den passenden Typ durch
+    blue.requestDevice = async o => {
+      const typ = o.filters[0].manufacturerData?.[0].dataPrefix[0];
+      __lk.filter.push(typ ?? 'alle');
+      const d = __lk.wahl;
+      if (!d || (typ && d.typ !== typ)) throw new DOMException('abgebrochen', 'NotFoundError');
+      if (!__lk.bekannt.includes(d)) __lk.bekannt.push(d);
+      return d;
+    };
+  })()`);
+  const chips = () => b.ev(`[...document.querySelectorAll('#geraete-leiste button')].slice(2).map(e => e.textContent.trim()).join('|')`);
+  const tippChip = async text => { await b.ev(`[...document.querySelectorAll('#geraete-leiste button')].slice(2).find(e => e.textContent.includes(${JSON.stringify(text)})).click()`); await sleep(400); };
+  const lenker = () => b.ev(`(async () => { const { g, st } = __lk; const s = await g.padSeiten();
+    return [await g.status('controller'), ((await st.getSettings()).geraete?.controller ?? []).map(e => e.id + ':' + (e.seite ?? '?')).join('+'), s ? s.links + '/' + s.rechts : 'keine Seiten'].join(' '); })()`);
+  const toastText = () => b.ev(`[...document.querySelectorAll('.toast')].at(-1)?.textContent ?? ''`);
+  await b.ev(`__lk.st.setSetting('geraete', {}).then(() => __lk.g.dispatchEvent(new Event('change')))`); await sleep(300);
+  soll('Lenker: nichts gekoppelt', [await chips(), await lenker()].join(' · '), '+ Lenker · fehlt  keine Seiten');
+  await b.ev(`__lk.wahl = __lk.L`); await tippChip('+ Lenker');
+  soll('Lenker: erstes Pad, Seite noch unbekannt, zweites angeboten', [await chips(), await lenker()].join(' · '), 'Zwift Ride|+ 2. Pad · verbunden L:? keine Seiten');
+  await b.ev(`__lk.L.taste(0)`); await sleep(200);
+  soll('Lenker: erste Taste verrät die Seite, sie wird gemerkt', await lenker(), 'verbunden L:links verbunden/aus');
+  await tippChip('+ 2. Pad');
+  soll('Lenker: falsches Pad → Auswahl zeigt nur rechts, Hinweis auf alle', [await b.ev(`__lk.filter.at(-1)`), await toastText()], ([f, t]) => f === 7 && /Rechtes Pad nicht in der Liste/.test(t));
+  await tippChip('+ 2. Pad');
+  soll('Lenker: nächster Tipp zeigt alle; dasselbe Pad wird ehrlich gemeldet', [await b.ev(`__lk.filter.at(-1)`), await toastText(), await lenker()].join(' · '),
+    'alle · Dieses Pad ist schon verbunden — bitte das andere wählen · verbunden L:links verbunden/aus');
+  await b.ev(`__lk.wahl = __lk.R`); await tippChip('+ 2. Pad');
+  soll('Lenker: zweites Pad daneben, beide Seiten', [await chips(), await lenker()].join(' · '), t => t.startsWith('Lenker (2 Pads) · verbunden L:links+R:') && t.endsWith('verbunden/verbunden'));
+  await b.ev(`window.__druck = []; __lk.g.clients('controller').forEach(c => c.addEventListener('button', e => __druck.push(c.deviceName + e.detail)))`);
+  await b.ev(`__lk.R.taste(5)`); await sleep(200);
+  soll('Lenker: „Zwift SF2" wird als Ride gelesen, Seite rechts gemerkt', [await b.ev(`__druck.join()`), await lenker()].join(' · '), 'Zwift SF25 · verbunden L:links+R:rechts verbunden/verbunden');
+  await b.ev(`__lk.R.gatt.disconnect()`); await sleep(300);
+  soll('Lenker: ein Pad weg → 1/2, Trennen daneben', [await chips(), await lenker()].join(' · '), 'Lenker (2 Pads) · 1/2|Trennen · teilweise L:links+R:rechts verbunden/aus');
+  await tippChip('1/2');
+  soll('Lenker: Tipp bei 1/2 verbindet nach, ohne Auswahl', [await chips(), await lenker(), await b.ev(`__lk.L.gatt.connected`)].join(' · '), 'Lenker (2 Pads) · verbunden L:links+R:rechts verbunden/verbunden · true');
+  await b.ev(`__lk.R.gatt.disconnect(); __lk.R.wach = false; __lk.anzahl = __lk.filter.length`); await sleep(300);
+  await tippChip('1/2');
+  soll('Lenker: Pad schläft → Hinweis, keine Auswahl ohne Geste', [await toastText(), await b.ev(`__lk.filter.length - __lk.anzahl`)], ([t, n]) => /^Rechtes Pad nicht erreichbar/.test(t) && n === 0);
+  await b.ev(`__lk.R.wach = true`); await tippChip('1/2');
+  soll('Lenker: nächster Tipp öffnet die Auswahl fürs fehlende Pad', [await b.ev(`__lk.filter.at(-1)`), await lenker()].join(' · '), '7 · verbunden L:links+R:rechts verbunden/verbunden');
+  await b.ev(`__lk.R.gatt.disconnect()`); await sleep(300);
+  await tippChip('Trennen');
+  soll('Lenker: Trennen bei 1/2', [await lenker(), await b.ev(`__lk.L.gatt.connected`)].join(' · '), 'gemerkt L:links+R:rechts aus/aus · false');
+  await tippChip('Lenker (2 Pads)');
+  soll('Lenker: ein Tipp verbindet beide gemerkten Pads', await lenker(), 'verbunden L:links+R:rechts verbunden/verbunden');
+  // Ohne dauerhafte Berechtigung: tote Einträge früherer Sitzungen räumen den Platz
+  await b.ev(`(async () => { __lk.g.trenne('controller'); __lk.bekannt = []; __lk.wahl = __lk.L;
+    await __lk.st.setSetting('geraete', { controller: [{ id: 'alt1', name: 'Zwift Ride' }, { id: 'alt2', name: 'Zwift Ride' }] });
+    await __lk.g.verbindeOderKoppel('controller'); })()`); await sleep(300);
+  soll('Lenker: veraltete Einträge blockieren das zweite Pad nicht', [await chips(), await lenker()].join(' · '), t => t.startsWith('Zwift Ride|+ 2. Pad · verbunden L:'));
+  // Zwift Click: keine Seiten
+  await b.ev(`(async () => { await __lk.g.vergiss('controller'); __lk.wahl = __lk.K; await __lk.g.koppel('controller'); })()`); await sleep(300);
+  soll('Zwift Click: keine Seiten', await lenker(), 'verbunden K:? keine Seiten');
+
+  // Punkte in der Kopfzeile der Fahrt
+  const punkte = () => b.ev(`(() => { const k = document.querySelector('#btn-click'), sicht = e => getComputedStyle(e).display !== 'none';
+    return [...k.querySelectorAll('.pad-seite, .dot')].filter(sicht).map(e => e.dataset.pad ?? (e.textContent || 'gesamt')).join(' ') + ' · ' + k.getAttribute('aria-label'); })()`);
+  await b.geh(srv.url + '?demo=programm', 2000);
+  await b.ev(`(async () => { const { geraeteManager: g } = await import('./js/ble/geraete.js');
+    const pad = (name, extra) => Object.assign(new EventTarget(), { deviceName: name, device: { id: name, gatt: { connected: true } }, aktionen: () => [], ...extra });
+    window.__setze = (liste, gemerkt = liste.length) => { g.clients = r => r === 'controller' ? liste.map(([n, e]) => pad(n, e)) : [];
+      g.gemerkte = async r => r === 'controller' ? Array.from({ length: gemerkt }, (_, i) => ({ id: liste[i]?.[0] ?? 'offen', name: 'Zwift Ride', seite: liste[i]?.[1].seite ?? 'rechts' })) : [];
+      g.dispatchEvent(new Event('change')); }; })()`);
+  const lage = [];
+  for (const a of [`[['A', { istRide: true, seite: 'links' }]], 2`, `[['A', { istRide: true, seite: 'links' }], ['B', { istRide: true, seite: 'rechts' }]]`,
+    `[['A', { istRide: true }]]`, `[['Zwift Click', { istClick: true }]]`]) { await b.ev(`__setze(${a})`); await sleep(250); lage.push(await punkte()); }
+  soll('Punkte: nur links', lage[0], 'L verbunden aus R · Lenker: nur links verbunden — tippen');
+  soll('Punkte: beide', lage[1], 'L verbunden verbunden R · Lenker: links und rechts verbunden');
+  soll('Punkte: Seite unbekannt → ein Punkt, kein L/R', lage[2], 'gesamt · Lenker: A · verbunden, Seite noch unbekannt');
+  soll('Punkte: Zwift Click → ein Punkt', lage[3], 'gesamt · Lenker: Zwift Click · verbunden');
+  // Tipp zum Hintergrund: in der Demo nie, bei der ersten echten Fahrt einmal
+  soll('Bild-in-Bild-Tipp: nicht in der Demo', await b.ev(`localStorage.getItem('pipHinweis')`), null);
+  const pipTipp = await b.ev(`(async () => {
+    const { RideScreen } = await import('./js/ui/ride.js'), { Session } = await import('./js/state.js'), { getSettings } = await import('./js/storage.js');
+    Object.defineProperty(Document.prototype, 'pictureInPictureEnabled', { configurable: true, get: () => true });
+    const texte = [];
+    for (let i = 0; i < 2; i++) {
+      const s = await getSettings(), ftms = Object.assign(new EventTarget(), { connected: true, deviceName: 'KICKR', features: { powerTarget: true }, setTargetPower: async () => {}, device: { gatt: { connected: true } } });
+      const orig = RideScreen.prototype.hinweis; let t = '';
+      RideScreen.prototype.hinweis = function (x) { t += x; };
+      const r = new RideScreen(document.querySelector('#screen-ride'), new Session(ftms, s, null), s, () => {});
+      RideScreen.prototype.hinweis = orig; r.destroy(); texte.push(t);
+    }
+    return texte;
+  })()`);
+  soll('Bild-in-Bild-Tipp: erste echte Fahrt ja, zweite nein', pipTipp, ([a, z]) => /^Tipp: Vor dem App-Wechsel Bild-in-Bild/.test(a) && z === '');
+  await b.ev(`localStorage.removeItem('pipHinweis')`);
+  await b.geh(srv.url, 1500);
+  await b.ev(`import('./js/storage.js').then(m => m.setSetting('geraete', {}))`);
+
   // Lern-Modus: verbundener Lenker braucht keinen Chooser
   await b.ev(`(async () => {
     const { geraeteManager: g } = await import('./js/ble/geraete.js');

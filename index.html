@@ -128,7 +128,7 @@
       <span class="kopf-geraete">
         <button type="button" class="kopf-geraet" id="btn-trainer" data-geraet="trainer" aria-label="Trainer — Verbindungsstatus" title="Trainer"><span data-icon="bike"></span><i class="dot"></i></button>
         <button type="button" class="kopf-geraet" id="btn-hr" data-geraet="hr" aria-label="Herzgurt verbinden" title="Herzgurt"><span data-icon="herzpuls"></span><i class="dot"></i></button>
-        <button type="button" class="kopf-geraet" id="btn-click" data-geraet="controller" aria-label="Lenker verbinden" title="Lenker"><span data-icon="gamepad"></span><i class="dot"></i></button>
+        <button type="button" class="kopf-geraet" id="btn-click" data-geraet="controller" aria-label="Lenker verbinden" title="Lenker"><small class="pad-seite">L</small><i class="dot" data-pad-seite="links" data-pad="aus"></i><span data-icon="gamepad"></span><i class="dot dot-gesamt"></i><i class="dot" data-pad-seite="rechts" data-pad="aus"></i><small class="pad-seite">R</small></button>
       </span>
       <div class="demo-leiste" id="m-demo" hidden>
         <span class="demo-badge" title="Demo — wird nicht gespeichert">DEMO</span>
@@ -412,6 +412,11 @@
       </div>
     </details>
     <details class="diagnose">
+      <summary>App im Hintergrund</summary>
+      <p class="hint">Wechselst du während der Fahrt die App oder geht der Bildschirm aus, hält das Handy ergoMergo oft nach kurzer Zeit an. Der Trainer bleibt dann beim letzten Wattziel stehen, Blockwechsel kommen nicht an und die verpasste Zeit wird nur geschätzt.</p>
+      <p class="hint">Vor dem App-Wechsel deshalb oben in der Fahrt Bild-in-Bild öffnen. Mit dem kleinen Fenster läuft die Fahrt in der Regel weiter, garantiert ist es nicht. Am sichersten bleibt ergoMergo im Vordergrund.</p>
+    </details>
+    <details class="diagnose">
       <summary>Sicherung</summary>
       <p class="hint">Komplette Datenbank (Fahrten mit Herzfrequenz, Programme, Einstellungen) als JSON-Datei — vertraulich behandeln. Gemerkte Geräte sind nicht enthalten.</p>
       <div class="dlg-actions">
@@ -423,10 +428,18 @@
     <details class="diagnose">
       <summary>Geräte</summary>
       <!-- Kopier-Button ohne data-copy: kopiert den Text des <code> davor (Listener in main.js) -->
-      <p class="hint" id="geraete-hint" hidden>Dauerhaftes Merken braucht <code>chrome://flags/#enable-web-bluetooth-new-permissions-backend</code>
-        <button type="button" class="copy-btn" aria-label="Flag-Adresse kopieren" title="kopieren"><i class="si" data-icon="copy"></i></button>
-        — ohne Flag bleibt die Geräteauswahl pro Sitzung.</p>
-      <p class="hint">Zwift-Lenker: beim Koppeln den Eintrag „Zwift Ride“ wählen (kryptische Namen sind Nebenkanäle). Linkes und rechtes Pad melden sich als eigene Geräte; „+ 2. Pad“ koppelt die andere Seite zusätzlich. Zwift Click hat feste ±-Tasten — zuordnen braucht nur der Ride.</p>
+      <div class="hint anleitung" id="geraete-hint" hidden>
+        <p>Damit Chrome deine Geräte dauerhaft merkt, einmalig einschalten:</p>
+        <ol>
+          <li>Diese Adresse kopieren: <span class="kopier-zeile"><code>chrome://flags/#enable-web-bluetooth-new-permissions-backend</code>
+            <button type="button" class="copy-btn" aria-label="Flag-Adresse kopieren" title="kopieren"><i class="si" data-icon="copy"></i></button></span></li>
+          <li>In Chrome einen neuen Tab öffnen und die Adresse oben in die Adresszeile einfügen. Ist ergoMergo als App installiert, dafür Chrome selbst öffnen: Die App hat keine Adresszeile.</li>
+          <li>Beim markierten Eintrag „Default“ auf „Enabled“ stellen.</li>
+          <li>Unten auf „Relaunch“ tippen. Danach die Geräte hier einmal neu koppeln.</li>
+        </ol>
+        <p>Ohne diese Einstellung musst du die Geräte nach jedem Start neu auswählen.</p>
+      </div>
+      <p class="hint">Zwift-Lenker: Linkes und rechtes Pad sind eigene Geräte und werden einzeln gekoppelt. Beide wecken, das erste wählen („Zwift Ride“ oder „Zwift SF2“), dann über „+ 2. Pad“ das andere. Zwift Click hat feste ±-Tasten — zuordnen braucht nur der Ride.</p>
       <ul id="geraete-liste" class="geraete"></ul>
       <div class="belegung-kopf">
         <p class="gruppe-titel">Tastenbelegung</p>

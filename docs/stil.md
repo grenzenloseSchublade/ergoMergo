@@ -117,6 +117,7 @@ Rollen:
 | Chip | `.chip`, `.chip-fahrt` | Aktionen in einer Leiste |
 | Bedientaste | `.ctl` | nur −10/+10/STOPP/Beenden |
 | Geräte-Zustand | `[data-zustand]` | Home-Leiste, Kopfzeile, Panel — eine Regel für alle |
+| Lenker-Pads | `.dot[data-pad]` in `.kopf-geraet[data-seiten]` | je Pad ein Punkt mit L bzw. R: gefüllt grün = verbunden, grauer Ring = nicht verbunden, gelb pulsierend = verbindet. **Ein** Knopf, feste Breite. Seite unbekannt oder Zwift Click: ein Punkt ohne Buchstaben |
 | Kopfzeilen-Symbol | `.kopf-geraet`, `.kopf-pip`, `.kopf-mehr` | Symbol ohne Rahmen in der Kopfzeile der Fahrt, 44 px; Umschalter tragen `aria-pressed` (an = `--accent`, keine Fläche) |
 | Im Bereich | `.rpm-wert` + `[data-bereich="drin"]` / `"daneben"` | Wert gegen eine Vorgabe (Kadenz): drin = Schrift `--z2` (leicht eingefärbt, keine Fläche), nach 5 s daneben `--ink3`; nur die Farbe wechselt, nichts springt. Bild-in-Bild färbt genauso |
 | Über Grenze | `[data-grenze="ueber"]` auf der Zahl | Wert über einer selbst gesetzten Grenze (Puls ab „Pulsgrenze“): nur die Zahl in `--hr-line`, Symbol und Einheit bleiben neutral; keine Fläche, kein Ton, neutral erst 3 bpm darunter (kein Flackern). Bild-in-Bild färbt genauso |
