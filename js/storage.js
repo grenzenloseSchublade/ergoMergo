@@ -1,5 +1,6 @@
 // IndexedDB: sessions (Metadaten), sessionData (Rohsamples), settings, programme.
-// Samples liegen als Int16Array n×6 [s, watt, ziel, rpm, hf, Modell-kmh×10].
+// Samples liegen als Int16Array n×6 [s, watt, ziel, rpm, hf, kmh×10];
+// kmh: aus Watt und Gewicht berechnet (Fahrten mit distanzModell 1), davor vom Trainer.
 
 import RIDE_TASTEN from './ble/zwift-ride-tasten.json' with { type: 'json' };
 

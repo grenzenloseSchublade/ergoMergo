@@ -104,6 +104,11 @@ try {
   await b.ev(`document.querySelector('#set-gewicht').value = 82.4`);
   await speichern();
   soll('Speichern übernimmt Fahrergewicht 82,4 kg', await bis(gewicht, 82.4), 82.4);
+  // Ältere Fahrt (Trainer-Distanz) öffnen: keine neuen Kilometer, kein Modell-Vermerk
+  soll('Ältere Fahrt behält ihre Kilometer', await b.ev(`import('./js/ui/list.js').then(async m => {
+    const alt = { id: 'alt', np: 150, km: 12.34 };
+    return [await m.ergaenzeKennwerte(alt, null), alt.km, alt.distanzModell ?? '–', alt.gewichtKg ?? '–'].join();
+  })`), 'false,12.34,–,–');
   // returnValue vom Speichern darf beim nächsten Zurück nicht noch einmal speichern
   await einstellungen();
   soll('returnValue beim Öffnen leer', await b.ev(`document.querySelector('#dlg-settings').returnValue`), '');
@@ -837,7 +842,7 @@ try {
   soll('… zwei Wechsel in einem Schub: nur der letzte', j(uhr.zweiWechsel), j({ index: 2, ziel: 150, block: '1,2' }));
   // Gerätelog 04.11.: Seite eingefroren, Verbindung steht
   soll('Eingefroren 8 min: Zeit, Distanz, Energie laufen; Watt und Kadenz gehalten, Puls als Lücke', ef,
-    e => e.count >= 480 && e.count <= 482 && e.km > 3.9 && e.km < 4.1 && e.kj > 95 && e.kj < 97 && [e.watt, e.rpm, e.hf].join() === '200,90,0');
+    e => e.count >= 480 && e.count <= 482 && e.km > 4.5 && e.km < 4.65 && e.kj > 95 && e.kj < 97 && [e.watt, e.rpm, e.hf].join() === '200,90,0');
   soll('… Lücke wird der Anzeige gemeldet, danach gilt Stille wieder als keine Daten', [ef.gemeldet, uhr.nachFrost], ([g, w]) => g >= 480 && g <= 482 && w === 0);
   soll('Getrennt: Zeit holt auf, Watt und Energie nur solange Daten frisch waren', getrennt,
     g => g.count >= 15 && g.count <= 17 && g.watt1 === 150 && g.watt8 === 0 && g.kj > 0.2 && g.kj < 0.8);

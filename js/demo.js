@@ -135,7 +135,7 @@ function demoFahrt({ id, start, programm, ziele, programmEndeBei = null, ftp, ge
   const session = {
     id, start, programm: programm.name, programmId: programm.id ?? null, seed: null,
     ftp: ftp || null, gewichtKg, distanzModell: 1, akkuProStunde: null,
-    programmEndeBei, final: true, ...fahrtStats(samples, count, programmEndeBei, ftp, gewichtKg),
+    programmEndeBei, final: true, ...fahrtStats(samples, count, programmEndeBei, ftp),
   };
   return { session, data: { samples, count } };
 }

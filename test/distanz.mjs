@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Virtuelle Distanz: Modell monotonic, deterministisch, Einstellungen validiert.
-import { geschwindigkeitKmh, distanzLeistungKm } from '../js/metrics.js';
+// Virtuelle Distanz: Modell monoton, Einstellungen geprüft, ältere Fahrten
+// behalten die Distanz aus der Trainer-Geschwindigkeit.
+import { geschwindigkeitKmh, fahrtStats } from '../js/metrics.js';
 import { FIELDS, pruefeEinstellung } from '../js/storage.js';
 
 const fehler = [];
@@ -15,13 +16,14 @@ soll('negative Leistung ergibt Stillstand', geschwindigkeitKmh(-50, 75), v => v 
 soll('Gewicht wird auf 0,1 kg geprüft', [pruefeEinstellung('gewichtKg', 73.26), pruefeEinstellung('gewichtKg', 10)],
   v => JSON.stringify(v) === JSON.stringify([73.3, 30]));
 
-const samples = new Int16Array(3 * FIELDS);
-samples.set([0, 100, 100, 80, 0, 0], 0);
-samples.set([1, 200, 200, 80, 0, 0], FIELDS);
-samples.set([2, 300, 300, 80, 0, 0], FIELDS * 2);
-const distanz = distanzLeistungKm(samples, 3, 75);
-soll('Distanz summiert Modellgeschwindigkeit pro Sekunde', distanz, v => Math.abs(v -
-  (geschwindigkeitKmh(100, 75) + geschwindigkeitKmh(200, 75) + geschwindigkeitKmh(300, 75)) / 3600) < 0.0003);
+// 1 h bei 200 W: einmal mit Modell-, einmal mit Trainer-Geschwindigkeit gespeichert
+const fahrt = kmh => {
+  const samples = new Int16Array(3600 * FIELDS);
+  for (let k = 0; k < 3600; k++) samples.set([k, 200, 200, 85, 0, Math.round(kmh * 10)], k * FIELDS);
+  return fahrtStats(samples, 3600, null, 250).km;
+};
+soll('Neue Fahrt: Distanz folgt der Modellgeschwindigkeit', fahrt(basis), v => Math.abs(v - basis) < 0.06);
+soll('Ältere Fahrt: Distanz bleibt die des Trainers', fahrt(21.5), v => v === 21.5);
 
 if (fehler.length) { console.error(`Fehler: ${fehler.join(', ')}`); process.exit(1); }
 console.log('ok — virtuelle Distanz: Modell, Richtung und Einstellungsgrenzen');

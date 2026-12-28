@@ -1,6 +1,6 @@
 // Trainingskennwerte aus den Rohsamples (Int16 n×6: s, watt, ziel, rpm, hf, kmh×10).
 // Alles nachträglich aus sessionData ableitbar — alte Sessions lassen sich
-// damit in der Detailansicht nachberechnen (inkl. virtueller Leistungsdistanz).
+// damit in der Detailansicht nachberechnen (inkl. Distanz aus der gespeicherten Geschwindigkeit).
 
 import { FIELDS } from './storage.js';
 
@@ -72,17 +72,13 @@ export function besteDauerleistung(samples, count, fenster = 60) {
   return Math.round(best / fenster);
 }
 
-// Distanz aus gespeicherter Modellgeschwindigkeit (Feld 5, kmh×10, 1 Sample = 1 s).
+// Distanz als Integral der gespeicherten Geschwindigkeit (Feld 5, kmh×10, 1 Sample = 1 s),
+// dieselbe Rechnung wie im TCX-Export. Neue Fahrten speichern dort die
+// Modellgeschwindigkeit (distanzModell 1), ältere die des Trainers — die
+// behalten ihre Kilometer
 export function distanzKm(samples, count) {
   let sum = 0;
   for (let k = 0; k < count; k++) sum += samples[k * FIELDS + 5];
-  return sum / 36000;
-}
-
-export function distanzLeistungKm(samples, count, gewichtKg = 75) {
-  let sum = 0;
-  for (let k = 0; k < count; k++)
-    sum += Math.round(geschwindigkeitKmh(samples[k * FIELDS + 1], gewichtKg) * 10);
   return sum / 36000;
 }
 
@@ -90,7 +86,7 @@ export function distanzLeistungKm(samples, count, gewichtKg = 75) {
 // Intensitätswerte (Ø/max W, Kadenz, NP/IF/TSS, HF, Zonen) bewusst aufs
 // Programmfenster begrenzt: das Ausfahren danach verzerrt sie nicht.
 // Dauer, Arbeit und Distanz zählen die ganze Fahrt inkl. Ausrollen.
-export function fahrtStats(samples, count, programmEndeBei, ftp, gewichtKg = 75) {
+export function fahrtStats(samples, count, programmEndeBei, ftp) {
   const n = Math.min(count, programmEndeBei ?? count);
   let sumW = 0, maxW = 0, sumRpm = 0, rpmN = 0, sumAlle = 0;
   for (let k = 0; k < count; k++) {
@@ -110,7 +106,7 @@ export function fahrtStats(samples, count, programmEndeBei, ftp, gewichtKg = 75)
     avgRpm: rpmN ? Math.round(sumRpm / rpmN) : 0,
     ...kennwerte(samples, n, ftp),
     // Distanz über die ganze Fahrt inkl. Ausfahren — konsistent zum TCX-Export
-    km: Math.round(distanzLeistungKm(samples, count, gewichtKg) * 100) / 100,
+    km: Math.round(distanzKm(samples, count) * 100) / 100,
   };
 }
 

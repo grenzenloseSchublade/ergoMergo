@@ -287,7 +287,7 @@ export class Session extends EventTarget {
   }
 
   stats() {
-    return fahrtStats(this.samples, this.count, this.programmEndeBei, this.settings.ftp, this.settings.gewichtKg);
+    return fahrtStats(this.samples, this.count, this.programmEndeBei, this.settings.ftp);
   }
 
   async save(final = false) {

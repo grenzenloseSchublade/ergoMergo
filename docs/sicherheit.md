@@ -43,7 +43,7 @@ Alles auf einmal: **Einstellungen → Datenschutz & Sicherheit → Alle Daten l�
 
 | Wo | Was | Löschen |
 |---|---|---|
-| IndexedDB `ergomergo` · sessions | je Fahrt: Zeit, Dauer, Programm, Kennwerte (Watt, kJ, km, NP, TSS), **Herzfrequenz-Mittel/-Maximum**, Zonenzeiten, Plan-Zuordnung | Fahrt öffnen → Löschen |
+| IndexedDB `ergomergo` · sessions | je Fahrt: Zeit, Dauer, Programm, Fahrergewicht, Kennwerte (Watt, kJ, km, NP, TSS), **Herzfrequenz-Mittel/-Maximum**, Zonenzeiten, Plan-Zuordnung | Fahrt öffnen → Löschen |
 | · sessionData | Sekundenwerte der Fahrt: Watt, Ziel, Kadenz, **Herzfrequenz**, Geschwindigkeit | mit der Fahrt |
 | · settings | FTP, Fahrergewicht, Wattschritt, Grenzen, Pulsgrenze, Töne, Tastenbelegung, Trainingsplan, gemerkte Geräte (Name + Browser-ID, beim Lenker die Seite) | Einstellungen / Plan beenden / Gerät entfernen |
 | · programme | importierte `.zwo`-Workouts | Kachel → ✕ |
