@@ -109,7 +109,9 @@ Aufblitzen, Ein/Aus bleibt stumm (nur mit eingeschalteten Signaltönen).
   noch die Summe am Fahrtende).
 - `[audio] Audio Session API …` — einmal beim ersten Ton: ob der Browser die
   API hat und welcher Typ gilt (`ambient` = mischt mit YouTube & Co., statt
-  sie anzuhalten). Chrome hat sie (Stand 10/2026) noch nicht.
+  sie anzuhalten). Chrome hat sie (Stand 10/2026) noch nicht. Dass Töne und
+  Ansagen andere Medien-Apps deshalb mal anhalten und mal nicht, ist eine
+  akzeptierte Grenze und wird nicht weiter verfolgt (siehe README).
 - `[session] Reconnect während der Fahrt: riding|gestoppt, Ziel … W` und
   `[session] Fahrtende: Ziel 0 W bestätigt` bzw. `… nicht bestätigt` mit
   Grund (Trainer nicht verbunden, Control Point beschäftigt, Fehler).

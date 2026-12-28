@@ -99,11 +99,32 @@ const objekt = v => v && typeof v === 'object' && !Array.isArray(v) ? v : v === 
 // Trainingsplan: Mindestform — ein defekter Plan (Sicherung) sperrte sonst Karte und Dialog
 const istDatum = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
 const istTageListe = v => Array.isArray(v) && v.length > 0 && v.every(t => Number.isInteger(t) && t >= 0 && t <= 6);
+// Feineinstellung des Plans: nur bekannte Felder mit gültigem Wert (Grenzen wie
+// FEIN_STD/FEIN_WAHL in plan.js), sonst gilt der Standard. null = keine Abweichung
+const istTag = t => Number.isInteger(t) && t >= 0 && t <= 6;
+const FEIN_FELDER = {
+  regTag: v => v === 'aus' || istTag(v), regDauer: v => Number.isInteger(v) && v >= 20 && v <= 45,
+  langTag: istTag, langMax: v => Number.isInteger(v) && v >= 60 && v <= 90, locker: v => [90, 105].includes(v),
+};
+const feinForm = v => {
+  const e = objekt(v) ? Object.entries(FEIN_FELDER).filter(([k, ok]) => Object.hasOwn(v, k) && ok(v[k])).map(([k]) => [k, v[k]]) : [];
+  return e.length ? Object.fromEntries(e) : null;
+};
+// Frühere Tage/Feineinstellung (Kette, jüngste Änderung zuerst)
+const frueherForm = v => {
+  if (!objekt(v) || !istDatum(v.bis) || !istTageListe(v.tage)) return undefined;
+  const davor = frueherForm(v.frueher);
+  return { bis: v.bis, tage: v.tage, ...('fein' in v ? { fein: feinForm(v.fein) } : {}), ...(davor && davor.bis < v.bis ? { frueher: davor } : {}) };
+};
 const planForm = v => {
   if (v === null) return null;
-  return objekt(v) && istTageListe(v.tage) && Number.isFinite(v.dauer) && istDatum(v.start) && (v.angelegt === undefined || istDatum(v.angelegt))
+  const gueltig = objekt(v) && istTageListe(v.tage) && Number.isFinite(v.dauer) && istDatum(v.start) && (v.angelegt === undefined || istDatum(v.angelegt))
     && (v.laenge === null || v.laenge === undefined || (Number.isInteger(v.laenge) && v.laenge > 0))
-    && (!v.pause || istDatum(v.pause.seit)) ? v : undefined;
+    && (!v.pause || istDatum(v.pause.seit));
+  if (!gueltig) return undefined;
+  const { fein: feinRoh, frueher: frueherRoh, ...plan } = v;
+  const fein = feinForm(feinRoh), frueher = frueherForm(frueherRoh);
+  return { ...plan, ...(fein ? { fein } : {}), ...(frueher ? { frueher } : {}) };
 };
 // Tastenbelegung: Aktion → Bit 0–63, Liste von Bits (Mehrfachbelegung aus
 // dem Lern-Modus) oder null (bewusst unbelegt). Eine Liste ist eindeutig, hat

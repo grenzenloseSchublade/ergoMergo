@@ -39,10 +39,31 @@ export const TYPEN = {
   T: { name: 'FTP-Test', art: 'test', farbe: '--accent' },
 };
 
+// Feineinstellung (plan.fein): gespeichert ist nur, was vom Standard abweicht —
+// ohne das Feld verhält sich der Plan wie immer. Feste Tage: Index (Mo = 0).
+// Dieselben Grenzen prüft storage.js (feinForm).
+export const FEIN_STD = { regTag: 'auto', regDauer: 30, langTag: 'auto', langMax: 90, locker: 100 };
+export const FEIN_WAHL = { regDauer: [20, 30, 45], langMax: [60, 75, 90], locker: [90, 100, 105] };
+// Gültige Feineinstellung für diese Tage: Ein fester Tag, der kein Plantag
+// (mehr) ist, wird automatisch; liegen beide auf demselben Tag, behält ihn die
+// lange Ausfahrt und die Regeneration wird automatisch
+export function feinWirksam(fein, tage) {
+  const f = { ...FEIN_STD, ...fein };
+  if (f.langTag !== 'auto' && !tage.includes(f.langTag)) f.langTag = 'auto';
+  if (typeof f.regTag === 'number' && (!tage.includes(f.regTag) || f.regTag === f.langTag)) f.regTag = 'auto';
+  return f;
+}
+// Nur die Abweichungen vom Standard, oder null
+const feinKurz = (fein, tage) => {
+  const e = Object.entries(feinWirksam(fein, tage)).filter(([k, v]) => k in FEIN_STD && v !== FEIN_STD[k]);
+  return e.length ? Object.fromEntries(e) : null;
+};
+
 // Ab diesem Anteil gefahrener Einheiten gilt ein Plan als geschafft
 export const GESCHAFFT_AB = 0.7;
 // Einsteiger: Tage ab Anlegen bzw. Setzen des Hakens und was dann gilt
 const EINSTEIGER_STUFEN = [{ bis: 14, einrollen: true }, { bis: 28, intensitaet: 90 }, { bis: 42, intensitaet: 95 }];
+const NACH_WUNSCH = new Set(['E', 'Et', 'L']);   // folgen der Feineinstellung „locker"; Regeneration nie
 const LOCKER_OHNE_FTP = 80;      // Grundlage ohne FTP: die Annahme ist für Einsteiger oft zu hoch
 const TEST_SCHWELLE_S = 480;     // FTP-Test zählt ab 8 min: die Rampe beginnt erst nach dem Einrollen
 
@@ -79,18 +100,20 @@ function* teilmengen(liste, k, start = 0, bisher = []) {
 }
 
 // Rollen der Wochentage: welcher Tag ist hart, lang, Regeneration, Grundlage
-export function rollen(tage, ziel = 'fitness') {
+// (fein: feste Tage bzw. „aus" aus der Feineinstellung)
+export function rollen(tage, ziel = 'fitness', fein = null) {
+  const { regTag, langTag } = feinWirksam(fein, tage);
   const sortiert = [...new Set(tage)].sort((a, b) => a - b);
   const n = sortiert.length;
   const rolle = new Map(sortiert.map(t => [t, 'E']));
-  // Lange Ausfahrt ab 4 Tagen: spätester Wochenendtag, sonst der letzte Tag
-  let lang = null;
-  if (n >= 4) {
-    lang = [6, 5].find(t => rolle.has(t)) ?? sortiert.at(-1);
-    rolle.set(lang, 'L');
-  }
+  // Lange Ausfahrt ab 4 Tagen: spätester Wochenendtag, sonst der letzte Tag;
+  // ein fester Tag gilt auch bei weniger Tagen
+  const frei = sortiert.filter(t => t !== regTag);
+  let lang = langTag === 'auto' ? null : langTag;
+  if (lang === null && n >= 4) lang = [6, 5].find(t => frei.includes(t)) ?? frei.at(-1);
+  if (lang !== null) rolle.set(lang, 'L');
   // Harte Tage: möglichst weit auseinander, ≥ 2 Tage Abstand (48 h)
-  const kandidaten = sortiert.filter(t => t !== lang);
+  const kandidaten = frei.filter(t => t !== lang);
   let hart = [];
   for (let k = Math.min(ziel === 'leistung' && n >= 5 ? 3 : 2, kandidaten.length); k >= 1 && !hart.length; k--) {
     let beste = null, besterAbstand = 0;
@@ -103,7 +126,8 @@ export function rollen(tage, ziel = 'fitness') {
   const hartTypen = ziel === 'ausdauer' ? ['H1', 'Et', 'H3'] : ['H1', 'H2', 'H3'];
   hart.forEach((t, i) => rolle.set(t, hartTypen[i]));
   // Ab 5 Tagen: ein lockerer Tag wird Regeneration — der vor einer harten Einheit
-  if (n >= 5) {
+  if (typeof regTag === 'number') rolle.set(regTag, 'R');
+  else if (n >= 5 && regTag !== 'aus') {
     const locker = sortiert.filter(t => rolle.get(t) === 'E');
     const vorHart = locker.find(t => hart.includes((t + 1) % 7)) ?? locker[0];
     if (vorHart !== undefined) rolle.set(vorHart, 'R');
@@ -114,6 +138,7 @@ export function rollen(tage, ziel = 'fitness') {
 // Dauer und Programm einer Rolle in einer Blockwoche (0–2 Aufbau, 3 Erholung)
 function einheit(rolleTyp, plan, blockNr, blockWoche) {
   const D = plan.dauer;
+  const fein = { ...FEIN_STD, ...plan.fein };
   const intensitaet = 100;
   const stufe = [-5, 0, 7][blockWoche];
   switch (rolleTyp) {
@@ -132,10 +157,10 @@ function einheit(rolleTyp, plan, blockNr, blockWoche) {
       return { typ: 'Et', programmId: 'ausdauer', opts: { dauer: klemme('ausdauer', D + [0, 10, 20][blockWoche]), intensitaet: 100, tempo: true } };
     case 'L': {
       const plus = plan.ziel === 'ausdauer' ? [20, 35, 50] : [15, 30, 45];
-      return { typ: 'L', programmId: 'ausdauer', opts: { dauer: klemme('ausdauer', D + plus[blockWoche]), intensitaet: 100, tempo: false } };
+      return { typ: 'L', programmId: 'ausdauer', opts: { dauer: klemme('ausdauer', Math.min(fein.langMax, D + plus[blockWoche])), intensitaet: 100, tempo: false } };
     }
     case 'R':
-      return { typ: 'R', programmId: 'recovery', opts: { dauer: 30, intensitaet: 100 } };
+      return { typ: 'R', programmId: 'recovery', opts: { dauer: fein.regDauer, intensitaet: 100 } };
     default:
       return { typ: 'E', programmId: 'ausdauer', opts: { dauer: klemme('ausdauer', D), intensitaet: 100, tempo: false } };
   }
@@ -144,7 +169,7 @@ function einheit(rolleTyp, plan, blockNr, blockWoche) {
 // Rampentest der Erholungswoche: möglichst spät (ausgeruht), aber ≥ 48 h
 // vor der ersten harten Einheit der Folgewoche
 function testTag(plan) {
-  const rolle = rollen(plan.tage, plan.ziel);
+  const rolle = rollen(plan.tage, plan.ziel, plan.fein);
   const ersterHart = plan.tage.find(t => TYPEN[rolle.get(t)]?.art === 'hart');
   return [...plan.tage].reverse().find(t => ersterHart === undefined || 7 + ersterHart - t >= 2) ?? plan.tage.at(-1);
 }
@@ -184,10 +209,12 @@ export const ersterTestTag = plan => ersterPlantagAb(plan, fruehesterTest(plan))
 
 // Plan anlegen. tage: Wochentag-Indizes (Mo = 0), dauer: 30/45/60,
 // ftp: bekannte FTP oder 0 (dann beginnt der Plan mit dem Test)
-export function planAnlegen({ tage, dauer = 45, ziel = 'fitness', einsteiger = false, ftp = 0, laenge = 8, heute = new Date() }) {
+// fein: Feineinstellung (FEIN_STD), gespeichert werden nur Abweichungen
+export function planAnlegen({ tage, dauer = 45, ziel = 'fitness', einsteiger = false, ftp = 0, laenge = 8, fein = null, heute = new Date() }) {
   const sortiert = [...new Set(tage)].sort((a, b) => a - b);
   // Kein Plantag mehr in dieser Woche: Woche 1 ist die nächste, sonst wäre der Plan eine Woche kürzer
   const mo = sortiert.some(t => t >= wochentag(heute)) ? montag(heute) : plusTage(montag(heute), 7);
+  const abweichung = feinKurz(fein, sortiert);
   return {
     version: PLAN_VERSION,
     tage: sortiert,
@@ -196,6 +223,7 @@ export function planAnlegen({ tage, dauer = 45, ziel = 'fitness', einsteiger = f
     ftp,                                  // FTP beim Anlegen (0 = unbekannt)
     start: tagIso(mo),                    // Montag der Planwoche 1 (Pausen verschieben ihn)
     angelegt: tagIso(heute),
+    ...(abweichung ? { fein: abweichung } : {}),
   };
 }
 
@@ -204,14 +232,23 @@ export const planWoche = (plan, datum) => Math.floor(Math.round((montag(datum) -
 export const planEnde = plan => plan.laenge ? plusTage(ausIso(plan.start), plan.laenge * 7 - 1) : null;
 export const istAbgeschlossen = (plan, heute) => !!plan.laenge && planWoche(plan, heute) >= plan.laenge;
 
+// Der Plan, wie er an einem Tag galt: Tage vor einer Änderung der Wochentage
+// oder der Feineinstellung bleiben mit den alten Werten bewertet
+function planAm(plan, iso) {
+  while (plan.frueher && iso <= plan.frueher.bis) {
+    const { frueher, fein, ...rest } = plan;
+    plan = { ...rest, tage: frueher.tage, ...(frueher.fein ? { fein: frueher.fein } : {}), ...(frueher.frueher ? { frueher: frueher.frueher } : {}) };
+  }
+  return plan;
+}
+
 // Die Einheit eines Tages oder null (Ruhetag, vor dem Start).
 // ftpJetzt: aktuelle FTP aus den Einstellungen — solange sie fehlt, fährt
 // der Plan nicht hart (Ziele wären nur geschätzt)
 export function einheitAm(plan, datum, ftpJetzt = plan.ftp) {
   const tag = new Date(datum.getFullYear(), datum.getMonth(), datum.getDate());
   const iso = tagIso(tag);
-  // Tage vor einer Änderung der Wochentage gelten mit den alten Tagen
-  if (plan.frueher && iso <= plan.frueher.bis) { const { frueher, ...rest } = plan; plan = { ...rest, tage: frueher.tage }; }
+  plan = planAm(plan, iso);
   // vor dem Start bzw. vor dem Wiedereinstieg, während einer Pause, nach dem Ende: nichts
   if (tag < ausIso(plan.aktivAb ?? plan.angelegt ?? plan.start)) return null;
   if (plan.ruhe && iso >= plan.ruhe.von && iso <= plan.ruhe.bis) return null;
@@ -221,7 +258,7 @@ export function einheitAm(plan, datum, ftpJetzt = plan.ftp) {
   if (woche < 0 || !plan.tage.includes(wt)) return null;
   if (plan.laenge && woche >= plan.laenge) return null;
   const blockNr = Math.floor(woche / 4), blockWoche = woche % 4;
-  const rolle = rollen(plan.tage, plan.ziel);
+  const rolle = rollen(plan.tage, plan.ziel, plan.fein);
   let e;
   const ein = plan.einstieg;
   if (blockWoche === 3) {
@@ -258,6 +295,18 @@ export function einheitAm(plan, datum, ftpJetzt = plan.ftp) {
     const ersterPlantag = ersterPlantagAb(plan, ausIso(ein.ab));
     if (ein.lockerZuerst && tagIso(ersterPlantag) === iso) e = grundlage(plan);
     else e = { ...e, opts: { ...e.opts, intensitaet: Math.min(e.opts.intensitaet ?? 100, ein.intensitaet ?? 100) } };
+  }
+  // Erster Tag nach einer Änderung im laufenden Plan: War gestern noch nach den
+  // alten Tagen hart, bleibt es heute locker (48 h). „fein" im Eintrag trennt
+  // neue Änderungen von älteren — die behalten ihre Einheiten
+  if (istHart(e) && plan.frueher && 'fein' in plan.frueher
+    && iso === tagIso(plusTage(ausIso(plan.frueher.bis), 1)) && istHart(einheitAm(plan, plusTage(tag, -1), ftpJetzt))) e = grundlage(plan);
+  // Feineinstellung: Intensität der lockeren Einheiten. Ohne FTP gilt nur der
+  // Abschlag oben; in sanften Phasen (Einrollen, leichte Woche, Wiedereinstieg) nie mehr als 100 %
+  const locker = plan.fein?.locker ?? 100;
+  if (ftpJetzt && locker !== 100 && NACH_WUNSCH.has(e.typ)) {
+    const sanft = blockWoche === 3 || stufe?.einrollen || (ein && iso >= ein.ab && iso <= ein.bis);
+    e = { ...e, opts: { ...e.opts, intensitaet: sanft ? Math.min(100, locker) : locker } };
   }
   return { ...e, ...TYPEN[e.typ], datum: tagIso(tag), woche, blockNr, blockWoche, ref: `plan:${tagIso(tag)}` };
 }
@@ -500,7 +549,7 @@ export function wocheWirksam(plan, datum, sessions, heute = new Date(), ftpJetzt
 // plan.anpassungen[Montag 'JJJJ-MM-TT'] = Liste in Reihenfolge:
 //   { art: 'verschieben', von, nach } (belegter Zieltag = Tausch)
 //   { art: 'fest', von, nach } (automatische Verschiebung festgeschrieben)
-//   { art: 'auslassen' | 'kuerzer' | 'leichter', datum }
+//   { art: 'auslassen' | 'kuerzer' | 'leichter' | 'regeneration', datum }
 // Sie gelten nur für ihre Woche und werden nach dem Erzeugen angewendet —
 // der Generator bleibt unverändert. Anpassungen erzeugen immer eine neue
 // Plan-Kopie — Rückgängig schreibt einfach die alte zurück.
@@ -517,6 +566,8 @@ export function kuerzerDauer(e) {
   const neu = Math.max(d.min, Math.round((e.opts.dauer - 15) / 5) * 5);
   return neu < e.opts.dauer ? neu : null;
 }
+// „Als Regeneration fahren": alles außer dem Test und der Regeneration selbst
+export const kannRegeneration = e => !!e && e.typ !== 'T' && e.typ !== 'R';
 export function wocheMitAnpassungen(plan, datum, ftpJetzt = plan.ftp) {
   const tage = wocheAb(plan, datum, ftpJetzt);
   for (const op of plan.anpassungen?.[tagIso(montag(datum))] ?? []) {
@@ -540,7 +591,9 @@ export function wocheMitAnpassungen(plan, datum, ftpJetzt = plan.ftp) {
       tage[i] = { ...tage[i], einheit: { ...e, opts: { ...e.opts, dauer: kuerzerDauer(e) }, variante: 'kürzer' } };
     else if (op.art === 'leichter' && istHart(e) && e.typ !== 'T')
       tage[i] = { ...tage[i], einheit: { ...e, ...TYPEN.E, typ: 'E', programmId: 'ausdauer',
-        opts: { dauer: klemme('ausdauer', e.opts.dauer), intensitaet: 100, tempo: false }, variante: 'leichter', statt: titel(e) } };
+        opts: { dauer: klemme('ausdauer', e.opts.dauer), intensitaet: Math.min(100, planAm(plan, tage[i].datum).fein?.locker ?? 100), tempo: false }, variante: 'leichter', statt: titel(e) } };
+    else if (op.art === 'regeneration' && kannRegeneration(e))
+      tage[i] = { ...tage[i], einheit: { ...e, ...einheit('R', planAm(plan, tage[i].datum), 0, 0), ...TYPEN.R, variante: 'leichter', statt: e.statt ?? titel(e) } };
   }
   return tage;
 }
@@ -584,16 +637,24 @@ export const mitAnpassungWirksam = (plan, datum, op, sessions, heute = new Date(
   mitAnpassung(festschreiben(plan, datum, sessions, heute, ftpJetzt), datum, op);
 
 // Einstellungen eines laufenden Plans ändern: Start und Stand bleiben. Der neu
-// gesetzte Einsteiger-Haken beginnt heute; neue Wochentage gelten ab heute, ältere
-// Tage bleiben mit den alten bewertet, Änderungen der laufenden Woche entfallen.
+// gesetzte Einsteiger-Haken beginnt heute; neue Wochentage und Feineinstellungen
+// gelten ab heute, ältere Tage bleiben mit den alten bewertet. Verteilen sich die
+// Einheiten dadurch anders, entfallen die Änderungen der laufenden Woche.
 export function planAendern(alt, wahl, heute = new Date()) {
-  const neu = { ...alt, ...planAnlegen({ ...wahl, ftp: alt.ftp, heute }), start: alt.start, angelegt: alt.angelegt, ftp: alt.ftp };
+  const feinWahl = 'fein' in wahl ? wahl.fein : alt.fein;
+  const { fein: _, ...bisher } = alt;
+  const neu = { ...bisher, ...planAnlegen({ ...wahl, fein: feinWahl, ftp: alt.ftp, heute }), start: alt.start, angelegt: alt.angelegt, ftp: alt.ftp };
   if (wahl.einsteiger && !alt.einsteiger) neu.einsteigerAb = tagIso(heute);
   if (!wahl.einsteiger) delete neu.einsteigerAb;
-  if (neu.tage.join() !== alt.tage.join()) {
-    neu.frueher = { bis: tagIso(plusTage(heute, -1)), tage: alt.tage };
+  const andereTage = neu.tage.join() !== alt.tage.join();
+  const feinText = fein => JSON.stringify({ ...FEIN_STD, ...fein });
+  if (andereTage || feinText(neu.fein) !== feinText(alt.fein)) {
+    const bis = tagIso(plusTage(heute, -1));
+    // Am selben Tag mehrfach geändert: der Zwischenstand galt nie für einen vergangenen Tag
+    if (alt.frueher?.bis !== bis) neu.frueher = { bis, tage: alt.tage, fein: alt.fein ?? null, ...(alt.frueher ? { frueher: alt.frueher } : {}) };
+    const verteilung = fein => [...rollen(neu.tage, neu.ziel, fein)].join();
     const woche = tagIso(montag(heute));
-    if (alt.anpassungen) neu.anpassungen = Object.fromEntries(Object.entries(alt.anpassungen).filter(([k]) => k < woche));
+    if (alt.anpassungen && (andereTage || verteilung(neu.fein) !== verteilung(alt.fein))) neu.anpassungen = Object.fromEntries(Object.entries(alt.anpassungen).filter(([k]) => k < woche));
   }
   return neu;
 }

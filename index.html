@@ -313,6 +313,22 @@
         <span class="schalter-text">Einsteiger oder Wiedereinstieg<small>Startet sanft: 2 Wochen nur locker und kürzer, dann steigt die Intensität langsam</small></span>
         <input type="checkbox" class="schalter" id="plan-einsteiger">
       </label>
+      <details class="diagnose plan-fein" id="plan-fein">
+        <summary>Feineinstellung<span id="plan-fein-stand"></span></summary>
+        <div class="plan-form">
+        <p class="gruppe-titel" id="plan-reg-titel">Regeneration</p>
+        <div class="segment tage" id="plan-reg-tag" role="radiogroup" aria-labelledby="plan-reg-titel"></div>
+        <div class="segment" id="plan-reg-dauer" role="radiogroup" aria-label="Dauer der Regeneration"></div>
+        <p class="hint" id="plan-reg-hinweis"></p>
+        <p class="gruppe-titel" id="plan-lang-titel">Lange Ausfahrt</p>
+        <div class="segment tage" id="plan-lang-tag" role="radiogroup" aria-labelledby="plan-lang-titel"></div>
+        <div class="segment" id="plan-lang-max" role="radiogroup" aria-label="Höchstdauer der langen Ausfahrt"></div>
+        <p class="hint" id="plan-lang-hinweis"></p>
+        <p class="gruppe-titel" id="plan-locker-titel">Intensität lockerer Einheiten</p>
+        <div class="segment" id="plan-locker" role="radiogroup" aria-labelledby="plan-locker-titel"></div>
+        <p class="hint" id="plan-locker-hinweis"></p>
+        </div>
+      </details>
       <p class="gruppe-titel" id="plan-vorschau-titel">Erste Woche</p>
       <ol class="plan-vorschau" id="plan-vorschau"></ol>
       <p class="hint" id="plan-umfang"></p>
@@ -401,10 +417,13 @@
           <span class="schalter-text">Signaltöne<small>Auftakt, Countdown und Ton beim Blockwechsel, Tick bei Lenkertasten</small></span>
           <input type="checkbox" class="schalter" id="set-ton">
         </label>
-        <label class="schalter-zeile">
-          <span class="schalter-text">Sprachansagen<small>bei jedem Blockwechsel Dauer und Watt ansagen</small></span>
-          <input type="checkbox" class="schalter" id="set-sprache">
-        </label>
+        <div class="feld-hinweis">
+          <label class="schalter-zeile">
+            <span class="schalter-text">Sprachansagen<small>bei jedem Blockwechsel Dauer und Watt ansagen</small></span>
+            <input type="checkbox" class="schalter" id="set-sprache">
+          </label>
+          <p class="hint">Töne und Ansagen können Videos oder Musik aus anderen Apps anhalten, zum Beispiel YouTube. Stört dich das, schalte Signaltöne und Sprachansagen aus.</p>
+        </div>
         <label class="schalter-zeile">
           <span class="schalter-text">Zonen-Glut<small>Die Fahrwerte leuchten in der Farbe der aktuellen Zone</small></span>
           <input type="checkbox" class="schalter" id="set-glut">

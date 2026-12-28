@@ -7,7 +7,7 @@ import { getSettings, setSetting, listSessions } from '../storage.js';
 import { planAnlegen, planAendern, wocheAb, wocheWirksam, naechsteEinheit, wochenMinuten, titel, programmFuer,
   verschiebeZiele, mitAnpassungWirksam, ohneAnpassungen, hatAnpassungen, kuerzerDauer, istHart, erledigtDurch,
   planWoche, planEnde, planBilanz, istAbgeschlossen, pausieren, wiedereinstieg, verlaengern, einstiegsHinweis, planInfo, tageOhneFahrt, plusTage,
-  tagIso, montag, WOCHENTAGE, DAUERN, LAENGEN, ZIELE } from '../plan.js';
+  rollen, feinWirksam, kannRegeneration, FEIN_STD, FEIN_WAHL, tagIso, montag, WOCHENTAGE, DAUERN, LAENGEN, ZIELE } from '../plan.js';
 import { baueBlocks } from '../program.js';
 import { drawProfile, beobachte } from './chart.js';
 import { effektiveFtp } from '../metrics.js';
@@ -210,6 +210,7 @@ export async function oeffnePlanDialog({ heute = new Date(), neu = false } = {})
 
   // Wochentage als Umschalter
   const tageEl = $('#plan-tage');
+  const lesTage = () => [...tageEl.querySelectorAll('input:checked')].map(i => +i.value);
   tageEl.replaceChildren(...WOCHENTAGE.map((kurz, i) => {
     const l = document.createElement('label');
     l.innerHTML = `<input type="checkbox" value="${i}"${wahl.tage.includes(i) ? ' checked' : ''}>${kurz}`;
@@ -232,12 +233,15 @@ export async function oeffnePlanDialog({ heute = new Date(), neu = false } = {})
     return l;
   }));
   $('#plan-einsteiger').checked = wahl.einsteiger;
+  $('#plan-fein').open = false;
+  const fein = feinFelder({ ...FEIN_STD, ...vorlage?.fein }, lesTage);
   $('#plan-beenden').hidden = !alt;
   $('#plan-pausieren').hidden = !alt || !!alt.pause || istAbgeschlossen(alt, heute);
   $('#plan-ok').textContent = alt ? 'Übernehmen' : 'Plan starten';
 
   const lies = () => ({
-    tage: [...tageEl.querySelectorAll('input:checked')].map(i => +i.value),
+    tage: lesTage(),
+    fein: fein.lies(),
     dauer: +dlg.querySelector('[name="plan-dauer"]:checked').value,
     ziel: dlg.querySelector('[name="plan-ziel"]:checked').value,
     laenge: +dlg.querySelector('[name="plan-laenge"]:checked')?.value || null,
@@ -247,6 +251,7 @@ export async function oeffnePlanDialog({ heute = new Date(), neu = false } = {})
   const vorschau = () => {
     const w = lies();
     const ok = w.tage.length >= 2 && w.tage.length <= 6;
+    fein.zeige(w.ziel, ok);
     $('#plan-ok').disabled = !ok;
     const liste = $('#plan-vorschau');
     liste.replaceChildren();
@@ -272,9 +277,11 @@ export async function oeffnePlanDialog({ heute = new Date(), neu = false } = {})
     $('#plan-umfang').textContent = `≈ ${minutenText(min)} in ${naechste ? 'der nächsten' : 'dieser'} Woche · jeder 4-Wochen-Block steigt 3 Wochen, die 4. ist leicht mit FTP-Test.`
       + (ende ? ` Endet ${datumLang(tagIso(ende))}` : ' Läuft fortlaufend weiter.')
       + (alt && w.laenge && planWoche(plan, heute) >= w.laenge ? ' — damit ist der Plan schon abgeschlossen.' : ende ? '.' : '')
-      + (hinweisText ? ` ${hinweisText}` : '');
+      + (hinweisText ? ` ${hinweisText}` : '')
+      // planAendern verwirft sie, sobald sich die Einheiten anders auf die Tage verteilen
+      + (alt && hatAnpassungen(alt, heute) && !hatAnpassungen(plan, heute) ? ' Deine eigenen Änderungen dieser Woche (z. B. Verschobenes) entfallen dabei.' : '');
   };
-  dlg.querySelector('.plan-form').oninput = vorschau;
+  dlg.querySelector('.plan-form').oninput = e => { fein.merke(e.target); vorschau(); };
   // Enter in einem Feld löst sonst den ersten Knopf des Formulars aus: „Pausieren"
   dlg.querySelector('form').onkeydown = e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault(); };
   vorschau();
@@ -302,6 +309,74 @@ export async function oeffnePlanDialog({ heute = new Date(), neu = false } = {})
     };
     oeffneModal(dlg, 'plan');
   });
+}
+
+// Feineinstellung im Plan-Dialog: Regeneration, lange Ausfahrt, Intensität
+// lockerer Einheiten. Tage folgen den gewählten Trainingstagen; die Wahl bleibt
+// gemerkt, solange der Dialog offen ist (Tag ab- und wieder anwählen)
+function feinFelder(wahl, lesTage) {
+  const FELDER = { '#plan-reg-tag': 'regTag', '#plan-reg-dauer': 'regDauer', '#plan-lang-tag': 'langTag', '#plan-lang-max': 'langMax', '#plan-locker': 'locker' };
+  const wert = v => (/^\d+$/.test(v) ? +v : v);
+  let verdraengt = null;                   // Feld, das wegen desselben Tages automatisch wurde
+  const segment = (sel, optionen) => {
+    const el = $(sel), name = `plan-fein-${FELDER[sel]}`;
+    // Neu bauen nur bei anderen Optionen, sonst ginge beim Tippen der Fokus verloren
+    const schluessel = optionen.map(([v]) => v).join();
+    if (el.dataset.optionen !== schluessel) {
+      el.dataset.optionen = schluessel;
+      el.replaceChildren(...optionen.map(([v, text]) => {
+        const l = document.createElement('label');
+        l.innerHTML = `<input type="radio" name="${name}" value="${v}">${text}`;
+        return l;
+      }));
+    }
+    return el;
+  };
+  const min = werte => werte.map(v => [v, `${v} min`]);
+  // Gespeicherte Werte außerhalb der Auswahl (Sicherung) bleiben wählbar
+  const mitWert = (liste, v) => (liste.includes(v) ? liste : [...liste, v].sort((a, b) => a - b));
+  const lies = () => feinWirksam(wahl, lesTage());
+  return {
+    lies,
+    merke(input) {
+      const feld = Object.values(FELDER).find(f => input?.name === `plan-fein-${f}`);
+      if (!feld) return;
+      wahl = { ...wahl, [feld]: wert(input.value) };
+      verdraengt = null;
+      // Ein Tag kann nur eines sein: die neue Wahl gilt, die andere wird automatisch
+      if (typeof wahl.regTag === 'number' && wahl.regTag === wahl.langTag && ['regTag', 'langTag'].includes(feld)) {
+        verdraengt = feld === 'regTag' ? 'langTag' : 'regTag';
+        wahl[verdraengt] = 'auto';
+      }
+    },
+    zeige(ziel, ok) {
+      const tage = lesTage(), f = lies();
+      const tagWahl = tage.map(t => [t, WOCHENTAGE[t]]);
+      segment('#plan-reg-tag', [['auto', 'Auto'], ['aus', 'Aus'], ...tagWahl]);
+      segment('#plan-reg-dauer', min(mitWert(FEIN_WAHL.regDauer, f.regDauer)));
+      segment('#plan-lang-tag', [['auto', 'Auto'], ...tagWahl]);
+      segment('#plan-lang-max', min(mitWert(FEIN_WAHL.langMax, f.langMax)).map(([v, t]) => [v, `max. ${t}`]));
+      segment('#plan-locker', FEIN_WAHL.locker.map(v => [v, `${v} %`]));
+      for (const [sel, feld] of Object.entries(FELDER))
+        for (const i of $(sel).querySelectorAll('input')) i.checked = i.value === String(f[feld]);
+      const verteilung = ok ? [...rollen(tage, ziel, f)] : [];
+      const am = typ => { const t = verteilung.find(([, r]) => r === typ); return t && WOCHENTAGE[t[0]]; };
+      const hinweis = (feld, automatisch) => {
+        const weg = typeof wahl[feld] === 'number' && !tage.includes(wahl[feld]);
+        const anderes = feld === 'regTag' ? 'die lange Ausfahrt' : 'die Regeneration';
+        return (weg ? `${WOCHENTAGE[wahl[feld]]} ist kein Trainingstag, deshalb automatisch. ` : '')
+          + (verdraengt === feld ? `Auf dem Tag liegt jetzt ${anderes}. ` : '')
+          + (f[feld] === 'auto' ? automatisch : '');
+      };
+      $('#plan-reg-hinweis').textContent = f.regTag === 'aus' ? 'Keine Regeneration im Wochenplan. „Als Regeneration fahren“ geht bei jeder Einheit trotzdem.'
+        : hinweis('regTag', am('R') ? `Automatisch: ${am('R')}.` : 'Automatisch: ab 5 Trainingstagen, möglichst vor einer harten Einheit.')
+          || `Jeden ${WOCHENTAGE[f.regTag]}, ganz locker. Der FTP-Test kann in der leichten Woche auf diesen Tag fallen.`;
+      $('#plan-lang-hinweis').textContent = hinweis('langTag', am('L') ? `Automatisch: ${am('L')}.` : 'Automatisch: ab 4 Trainingstagen, möglichst am Wochenende.')
+        || `Jeden ${WOCHENTAGE[f.langTag]}, in der leichten Woche kürzer.`;
+      $('#plan-locker-hinweis').textContent = 'Gilt für Grundlage, lange Ausfahrt und Ausdauer mit Tempo. Regeneration bleibt, wie sie ist; in leichten Wochen und beim Einstieg nie über 100 %.';
+      $('#plan-fein-stand').textContent = Object.keys(FEIN_STD).some(k => f[k] !== FEIN_STD[k]) ? ' · angepasst' : '';
+    },
+  };
 }
 
 // Lockere Einheiten heißen nach ihrer Rolle („Grundlage", nicht „Ausdauer")
@@ -487,6 +562,8 @@ function oeffneEinheit({ plan, tag, sessions, heute, ftp, neuZeichnen }) {
       () => aendern(op({ art: 'kuerzer', datum: tag.datum }), `Gekürzt auf ${kd} min`));
     if (istHart(e) && e.typ !== 'T') zeile('Leichter (Grundlage)', 'Müde? Locker in Zone 2, gleiche Dauer — zählt nicht als hart',
       () => aendern(op({ art: 'leichter', datum: tag.datum }), 'Als Grundlage geplant'));
+    if (kannRegeneration(e)) zeile('Als Regeneration fahren', 'Nur locker rollen, kurz — für müde Beine',
+      () => aendern(op({ art: 'regeneration', datum: tag.datum }), 'Als Regeneration geplant'));
     zeile('Auslassen', e.typ === 'T' ? (ftp ? 'Die bisherige FTP gilt weiter' : 'Der Test kommt nächste Woche wieder') : 'Fällt diese Woche weg, wird nicht nachgeholt',
       () => aendern(op({ art: 'auslassen', datum: tag.datum }), `${wochentagLang(tag.datum)} ausgelassen`));
   }

@@ -256,6 +256,66 @@ try {
   await b.ev(`document.querySelector('#dlg-plan').close()`); await sleep(300);
   // Defekter Plan aus einer Sicherung wird verworfen statt Karte und Dialog zu sperren
   soll('Defekter Plan abgelehnt', await b.ev(`import('./js/storage.js').then(m => [m.pruefeEinstellung('plan', {}), m.pruefeEinstellung('plan', { pause: { seit: '2026-01-01' } }), m.pruefeEinstellung('plan', null)].join())`), ',,');
+  // Feineinstellung: eingeklappt, Vorschau folgt, Tag-Konflikte werden erklärt
+  soll('Schema: Feineinstellung nur mit gültigen Werten, Plan bleibt erhalten', JSON.stringify(await b.ev(`import('./js/storage.js').then(m => {
+    const p = { tage: [0, 2], dauer: 45, start: '2026-01-05' };
+    return [{ regTag: 'aus', locker: 90, x: 1 }, { regTag: 9, regDauer: 500, langTag: 'x', langMax: 5, locker: 400 }, 'quatsch'].map(fein => m.pruefeEinstellung('plan', { ...p, fein })?.fein ?? null)
+      .concat(m.pruefeEinstellung('plan', { ...p, frueher: { bis: '2026-01-10', tage: 'x' } }).frueher ?? null); })`)),
+    JSON.stringify([{ regTag: 'aus', locker: 90 }, null, null, null]));
+  await b.ev(`Promise.all([import('./js/plan.js'), import('./js/storage.js')]).then(async ([p, s]) => { const heute = new Date();
+    await s.setSetting('ftp', 200);
+    await s.setSetting('plan', p.planAnlegen({ tage: [0, 1, 2, 3, 4, 5], dauer: 60, ftp: 200, laenge: null, heute: p.plusTage(p.montag(heute), -7) }));
+    document.dispatchEvent(new Event('plan-geaendert')); })`); await sleep(800);
+  await b.klick('#btn-plan', 700);
+  const feinWaehle = async (feld, wert) => { await b.ev(`document.querySelector('[name="plan-fein-${feld}"][value="${wert}"]').click()`); await sleep(100); };
+  const feinJetzt = feld => b.ev(`document.querySelector('[name="plan-fein-${feld}"]:checked')?.value`);
+  const text = sel => b.ev(`document.querySelector('${sel}').textContent`);
+  soll('Feineinstellung eingeklappt, alles automatisch', [await b.ev(`document.querySelector('#plan-fein').open`), await feinJetzt('regTag'), await feinJetzt('langTag'), await feinJetzt('locker'), await text('#plan-fein-stand')].join(), 'false,auto,auto,100,');
+  await b.ev(`document.querySelector('#plan-fein summary').click()`); await sleep(200);
+  soll('Tippflächen der Feineinstellung ≥ 44 px, nichts ragt heraus', await b.ev(`(() => { const d = document.querySelector('#dlg-plan'); return [...d.querySelectorAll('#plan-fein label, #plan-fein summary')]
+    .filter(e => e.getBoundingClientRect().height < 44 || e.scrollWidth > e.clientWidth + 1).map(e => e.textContent).concat(d.scrollWidth > d.clientWidth ? ['Dialog'] : []).join(); })()`), '');
+  await feinWaehle('langTag', 2);
+  soll('Lange Ausfahrt am Mi in der Vorschau', await vorschauText(), t => /Mi(Lange Ausfahrt|FTP|$)/.test(t.split('|').find(x => x.startsWith('Mi')) ?? 'Mi'));
+  await feinWaehle('regTag', 2);
+  soll('Gleicher Tag: neue Wahl gilt, die andere wird automatisch und sagt es', [await feinJetzt('regTag'), await feinJetzt('langTag'), await text('#plan-lang-hinweis')],
+    ([r, l, h]) => r === '2' && l === 'auto' && h.startsWith('Auf dem Tag liegt jetzt die Regeneration.'));
+  const tagSchalten = t => b.ev(`document.querySelector('#plan-tage input[value="${t}"]').click()`);
+  await tagSchalten(2); await sleep(100);
+  soll('Fester Tag kein Trainingstag mehr: automatisch, mit Hinweis', [await feinJetzt('regTag'), await text('#plan-reg-hinweis')], ([r, h]) => r === 'auto' && h.startsWith('Mi ist kein Trainingstag'));
+  await tagSchalten(2); await sleep(100);
+  soll('Tag wieder gewählt: Wahl ist zurück', await feinJetzt('regTag'), '2');
+  await feinWaehle('regDauer', 20); await feinWaehle('langMax', 60); await feinWaehle('locker', 90);
+  soll('Stand „angepasst“', await text('#plan-fein-stand'), ' · angepasst');
+  await b.ev(`document.querySelector('#plan-ok').click()`); await sleep(900);
+  const feinGespeichert = () => b.ev(`import('./js/storage.js').then(m => m.getSettings()).then(s => JSON.stringify(s.plan.fein ?? null))`);
+  soll('Gespeichert werden nur Abweichungen', await feinGespeichert(), JSON.stringify({ regTag: 2, regDauer: 20, langMax: 60, locker: 90 }));
+  await b.klick('#btn-plan', 700);
+  soll('Dialog zeigt die gespeicherte Feineinstellung', [await feinJetzt('regTag'), await feinJetzt('regDauer'), await feinJetzt('langMax'), await feinJetzt('locker')].join(), '2,20,60,90');
+  await b.ev(`document.querySelector('#dlg-plan').close()`); await sleep(300);
+  // „Als Regeneration fahren" am heutigen Tag, mit Rückgängig (Plan an allen Tagen bis auf einen)
+  await b.ev(`Promise.all([import('./js/plan.js'), import('./js/storage.js')]).then(async ([p, s]) => { const wt = p.wochentag(new Date());
+    const tage = [0, 1, 2, 3, 4, 5, 6].filter(t => t !== (wt + 3) % 7);
+    await s.setSetting('plan', p.planAnlegen({ tage, dauer: 60, ftp: 200, laenge: null, fein: { regTag: 'aus', regDauer: 20 }, heute: p.plusTage(p.montag(new Date()), -7) }));
+    document.dispatchEvent(new Event('plan-geaendert')); })`); await sleep(800);
+  const heuteTitel = await text('#plan-titel');
+  await b.klick('#plan-aendern', 600);
+  await b.ev(`[...document.querySelectorAll('#ein-aktionen button')].find(x => x.textContent.startsWith('Als Regeneration fahren')).click()`); await sleep(900);
+  soll('Heute als Regeneration mit eigener Dauer', await text('#plan-titel'), 'Heute: Regeneration · 20 min');
+  await b.klick('#plan-aendern', 600);
+  soll('Blatt: statt …, Aktion nicht doppelt', [await text('#ein-sub'), await b.ev(`document.querySelector('#ein-aktionen').textContent.includes('Als Regeneration')`)], ([s, a]) => s.includes('statt ') && a === false);
+  await b.ev(`document.querySelector('#dlg-einheit').close()`); await sleep(300);
+  await b.ev(`document.querySelector('.toast-aktion').click()`); await sleep(900);
+  soll('Rückgängig stellt die Einheit her', await text('#plan-titel'), heuteTitel);
+  // Eigene Änderung der Woche: der Dialog warnt nur, wenn die neue Verteilung sie verwirft
+  await b.klick('#plan-aendern', 600);
+  await b.ev(`[...document.querySelectorAll('#ein-aktionen button')].find(x => x.textContent.startsWith('Als Regeneration fahren')).click()`); await sleep(900);
+  await b.klick('#btn-plan', 700);
+  const warnt = async () => (await text('#plan-umfang')).includes('Deine eigenen Änderungen dieser Woche');
+  const warnungen = [await warnt()];
+  await feinWaehle('regDauer', 45); warnungen.push(await warnt());
+  await feinWaehle('regTag', 'auto'); warnungen.push(await warnt());
+  soll('Hinweis auf verworfene Änderungen nur bei neuer Verteilung', warnungen.join(), 'false,false,true');
+  await b.ev(`document.querySelector('#dlg-plan').close()`); await sleep(300);
   await setzePlan(planJetzt); await sleep(800);
   await b.klick('#btn-plan', 700);
   soll('Ändern-Dialog', await b.ev(`document.querySelector('#plan-ok').textContent + '|' + !document.querySelector('#plan-beenden').hidden`), 'Übernehmen|true');

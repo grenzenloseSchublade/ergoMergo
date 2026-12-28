@@ -82,6 +82,35 @@ Dauertraining senken Körperfett etwa gleich stark [25]; es fällt unter
 Ausfahrt“ ebenso, nur länger; beim Ziel „Ausdauer“ wird die Schwelle zu
 „Ausdauer mit Tempo“ und die lange Ausfahrt wächst schneller.
 
+## Feineinstellung
+
+Eingeklappt im Plan-Dialog, gespeichert als `plan.fein` (nur Abweichungen vom
+Standard). Ohne sie ändert sich nichts; `test/plan.mjs` prüft das per Prüfsumme.
+
+| Einstellung | Auswahl (Standard fett) | Wirkung |
+|---|---|---|
+| Regeneration | **automatisch** · aus · fester Trainingstag; 20 / **30** / 45 min | Automatisch ab 5 Tagen, möglichst vor einer harten Einheit. „Aus“ macht daraus Grundlage. Ein fester Tag gilt auch bei weniger Tagen. |
+| Lange Ausfahrt | **automatisch** · fester Trainingstag; höchstens 60 / 75 / **90** min | Automatisch ab 4 Tagen, möglichst am Wochenende. Ein fester Tag gilt auch bei weniger Tagen. |
+| Lockere Einheiten | 90 / **100** / 105 % | Grundlage, lange Ausfahrt, Ausdauer mit Tempo. Grundlage liegt damit bei rund 61 / 68 / 71 % der FTP. |
+
+Die Schutzregeln gehen vor:
+
+- Harte Einheiten verteilen sich auf die übrigen Tage, weiter mit ≥ 48 h Abstand.
+  Passen sie nicht mehr, wird eine locker.
+- Der FTP-Test behält seinen Platz in der leichten Woche, auch wenn dort ein
+  fester Regenerationstag liegt.
+- Mehr als 100 % gibt es nicht ohne FTP, beim Einrollen, in der leichten Woche
+  und beim Wiedereinstieg. Ohne FTP bleibt es bei 80 %. Regeneration bleibt immer gleich locker.
+- Ein fester Tag, der kein Trainingstag mehr ist, wird automatisch. Beide Einheiten
+  am selben Tag gehen nicht: Im Dialog gilt die letzte Wahl, die andere wird automatisch.
+- Änderungen im laufenden Plan gelten ab heute; vergangene Tage behalten ihre
+  Einheiten (`plan.frueher`). Ist gestern eine harte Einheit gelaufen, bleibt der
+  erste Tag danach locker. Verteilen sich die Einheiten anders, entfallen die
+  eigenen Änderungen der laufenden Woche.
+
+„Als Regeneration fahren“ im Blatt einer Einheit ersetzt sie für diesen Tag
+durch Regeneration mit der eingestellten Dauer. Beim FTP-Test gibt es das nicht.
+
 ## Bewusst nicht in Version 1
 
 Adaptive Anpassung per Modell (TrainerRoad), Pläne auf ein Ereignis hin mit

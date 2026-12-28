@@ -485,6 +485,10 @@ input.schalter:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .tag-wahl label:has(:focus-visible), .segment label:has(:focus-visible), .ziel-wahl label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ziel-wahl { display: grid; gap: var(--abstand-15); }
 .ziel-wahl label { position: relative; display: flex; align-items: center; min-height: var(--tippflaeche-zeile); cursor: pointer; }
+.segment.tage { grid-template-columns: repeat(auto-fill, minmax(3.5rem, 1fr)); }
+.plan-fein summary { min-height: var(--tippflaeche); }
+.plan-fein summary span { color: var(--ink3); font-size: var(--text-xs); }
+.plan-fein .hint { margin: 0; }
 .plan-vorschau { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--abstand-1); font-size: var(--text-md); }
 .plan-vorschau li { display: flex; align-items: center; gap: var(--abstand-2); }
 .plan-vorschau i { flex: none; width: var(--abstand-2); height: var(--abstand-2); border-radius: 50%; background: var(--farbe); }

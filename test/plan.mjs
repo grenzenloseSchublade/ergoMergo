@@ -8,11 +8,14 @@
 //     Generators, FTP unbekannt (Test am ersten Plantag, verfällt nie), Einsteiger,
 //     Umfang wächst höchstens ~25 %, Verpassen/Verschieben/Eigene Änderungen,
 //     Abschluss nach Bilanz, Verlängern, Pause und Wiedereinstieg, Zeitumstellung
+//   · Feineinstellung (Regeneration, lange Ausfahrt, lockere Intensität) hält
+//     dieselben Regeln; Pläne ohne sie liefern unverändert dieselben Einheiten
 // Aufruf: node test/plan.mjs
 
 // Zeitumstellung reproduzierbar prüfen (Termine unten in Europe/Berlin)
 process.env.TZ = 'Europe/Berlin';
-import { planAnlegen, einheitAm, wocheAb, wocheWirksam, wocheMitAnpassungen, verschiebeZiele, mitAnpassung,
+import { createHash } from 'node:crypto';
+import { feinWirksam, kannRegeneration, FEIN_WAHL, planAnlegen, einheitAm, wocheAb, wocheWirksam, wocheMitAnpassungen, verschiebeZiele, mitAnpassung,
   mitAnpassungWirksam, planAendern, verlaengern, ersterTestTag, rollen, wochentag, montag,
   kuerzerDauer, istHart, tagIso, planWoche, pausieren, wiedereinstieg, istAbgeschlossen, planBilanz,
   erledigtDurch, zaehltFuerPlan, planInfo, planBeschreibung, planEnde, plusTage, tageOhneFahrt,
@@ -27,6 +30,7 @@ const istHartArt = e => !!e && TYPEN[e.typ].art === 'hart';
 // am Stück am Wochenende), 4 am Stück (lange Fahrt), 5 und 6 Tage (Regeneration,
 // „Leistung" mit 3 harten), 6 Tage bis Sonntag
 const KOMBIS = [[0, 1], [0, 6], [1, 3, 5], [0, 2, 4], [2, 5, 6], [4, 5, 6], [0, 1, 2, 3], [0, 1, 3, 4, 6], [0, 1, 2, 3, 4, 5], [1, 2, 3, 4, 5, 6]];
+const ausTag = iso => new Date(`${iso}T18:00`).getTime();
 let einheiten = 0;
 
 // --- Grundregeln der Rollen für ALLE Kombinationen und Ziele (rollen() wählt
@@ -528,6 +532,120 @@ for (const laenge of [4, 12, null])
   if (!einheitAm(neu, tag(10), 220)) fehler.push('Tage ändern: Do ab heute fehlt');
   if (neu.anpassungen?.[tagIso(tag(7))]) fehler.push('Tage ändern: alte Anpassung der Woche bleibt');
 }
+
+// --- Feineinstellung ---
+// Pläne ohne Feineinstellung: Prüfsumme über alle Einheiten, erzeugt mit dem Stand
+// v3.7.1 (vor der Feineinstellung). Ändert sich eine Regel bewusst, hier neu eintragen
+const OHNE_FEIN = 'e7b3a60967196c84';
+{
+  const h = createHash('sha256');
+  const nimm = (plan, ftp, wochen) => { for (let i = 0; i < wochen * 7; i++) h.update(JSON.stringify(einheitAm(plan, tag(i), ftp)) ?? '-'); };
+  for (let maske = 0; maske < 128; maske++) {
+    const tage = WOCHENTAGE.map((_, i) => i).filter(i => maske & (1 << i));
+    if (tage.length < 2 || tage.length > 6) continue;
+    for (const ziel of Object.keys(ZIELE)) for (const dauer of DAUERN) for (const [ftp, einsteiger] of [[220, false], [220, true], [0, false]])
+      nimm(planAnlegen({ tage, dauer, ziel, einsteiger, ftp, laenge: null, heute: START }), ftp, 8);
+  }
+  for (const tage of KOMBIS) for (const ziel of Object.keys(ZIELE)) {
+    const plan = planAnlegen({ tage, dauer: 45, ziel, ftp: 220, laenge: 8, heute: START });
+    // Alter Eintrag früherer Tage (ohne „fein"), Wiedereinstieg nach 9 und 30 Tagen, eigene Änderungen
+    nimm({ ...plan, frueher: { bis: tagIso(tag(9)), tage: [1, 3, 5] } }, 220, 8);
+    for (const p of [9, 30]) nimm(wiedereinstieg(pausieren(plan, tag(10)), tagIso(tag(10)), tag(10 + p)).plan, 220, 14);
+    for (const art of ['kuerzer', 'leichter', 'auslassen']) for (const t of tage)
+      h.update(JSON.stringify(wocheMitAnpassungen(mitAnpassung(plan, tag(7), { art, datum: tagIso(tag(7 + t)) }), tag(7), 220)));
+  }
+  const ist = h.digest('hex').slice(0, 16);
+  if (ist !== OHNE_FEIN) fehler.push(`Plan ohne Feineinstellung liefert andere Einheiten (${ist} statt ${OHNE_FEIN})`);
+}
+// Alle Tag-Kombinationen × feste Tage: 48 h, höchstens 2 (3) harte, Test in der
+// Erholungswoche, fester Tag wirkt, „aus" ohne Regeneration, Dauern eingehalten
+let feinFaelle = 0;
+for (let maske = 0; maske < 128; maske++) {
+  const tage = WOCHENTAGE.map((_, i) => i).filter(i => maske & (1 << i));
+  if (tage.length < 2 || tage.length > 6) continue;
+  for (const ziel of Object.keys(ZIELE)) for (const regTag of ['auto', 'aus', 0, 1, 2, 3, 4, 5, 6]) for (const langTag of ['auto', 0, 1, 2, 3, 4, 5, 6]) {
+    feinFaelle++;
+    const wahl = { regTag, langTag, regDauer: 20, langMax: 60, locker: 105 };
+    const plan = planAnlegen({ tage, dauer: 45, ziel, ftp: 220, laenge: null, fein: wahl, heute: START });
+    const f = feinWirksam(plan.fein, tage), rolle = rollen(tage, ziel, plan.fein);
+    const name = `Fein ${kurz(tage)} ${ziel} R=${regTag} L=${langTag}`;
+    if (typeof f.regTag === 'number' && (!tage.includes(f.regTag) || f.regTag === f.langTag || rolle.get(f.regTag) !== 'R')) fehler.push(`${name}: fester Regenerationstag wirkt nicht`);
+    if (f.langTag !== 'auto' && rolle.get(f.langTag) !== 'L') fehler.push(`${name}: fester langer Tag wirkt nicht`);
+    if (langTag !== 'auto' && tage.includes(langTag) !== (f.langTag === langTag)) fehler.push(`${name}: langer Tag falsch aufgelöst`);
+    if (regTag === 'aus' && [...rolle.values()].includes('R')) fehler.push(`${name}: Regeneration trotz „aus"`);
+    if ([...rolle.values()].filter(r => r === 'R').length > 1) fehler.push(`${name}: zwei Regenerationstage`);
+    const grenze = ziel === 'leistung' && tage.length >= 5 ? 3 : 2;
+    let letzteHart = -99;
+    for (let w = 0; w < 5; w++) {
+      const woche = wocheAb(plan, tag(w * 7), 220);
+      woche.forEach((t, d) => {
+        const e = t.einheit;
+        if (!e) return;
+        if (istHart(e)) {
+          if (w * 7 + d - letzteHart < 2) fehler.push(`${name} W${w + 1}: harte Einheiten zu nah`);
+          letzteHart = w * 7 + d;
+        }
+        if (e.typ === 'R' && (e.opts.dauer !== 20 || e.opts.intensitaet !== 100)) fehler.push(`${name}: Regeneration ${e.opts.dauer} min / ${e.opts.intensitaet} %`);
+        if (e.typ === 'L' && e.opts.dauer > 60) fehler.push(`${name}: lange Ausfahrt ${e.opts.dauer} min`);
+        if (['E', 'Et', 'L'].includes(e.typ) && e.opts.intensitaet !== (w === 3 ? 100 : 105)) fehler.push(`${name} W${w + 1}: ${e.typ} mit ${e.opts.intensitaet} %`);
+        if (istHartArt(e) && e.opts.intensitaet !== 100) fehler.push(`${name}: harte Einheit mit ${e.opts.intensitaet} %`);
+      });
+      if (woche.filter(t => istHartArt(t.einheit)).length > (w === 3 ? 0 : grenze)) fehler.push(`${name} W${w + 1}: zu viele harte Einheiten`);
+      if (w === 3 && woche.filter(t => t.einheit?.typ === 'T').length !== 1) fehler.push(`${name}: Erholungswoche ohne Test`);
+    }
+  }
+}
+{
+  const basis = { tage: [0, 1, 3, 4, 6], dauer: 45, ziel: 'fitness', laenge: null };
+  // Nur Abweichungen werden gespeichert; Standard = kein Feld
+  const std = planAnlegen({ ...basis, ftp: 220, heute: START, fein: { regTag: 'auto', regDauer: 30, langTag: 'auto', langMax: 90, locker: 100 } });
+  if ('fein' in std) fehler.push('Fein: Standard wird gespeichert');
+  if (JSON.stringify(planAnlegen({ ...basis, ftp: 220, heute: START, fein: { regTag: 2, langTag: 5 } })) !== JSON.stringify(std)) fehler.push('Fein: Tage außerhalb des Plans werden gespeichert');
+  // Ohne FTP und beim Einrollen kein Aufschlag; Abschlag gilt beim Einrollen
+  for (const [ftp, einsteiger, locker, soll] of [[0, false, 105, 80], [0, false, 90, 80], [220, true, 105, 100], [220, true, 90, 90]]) {
+    const p = planAnlegen({ ...basis, ftp, einsteiger, heute: START, fein: { locker } });
+    const e = [...Array(14).keys()].map(i => einheitAm(p, tag(i), ftp)).filter(x => x && ['E', 'L'].includes(x.typ));
+    if (!e.length || e.some(x => x.opts.intensitaet !== soll)) fehler.push(`Fein: locker ${locker} % bei FTP ${ftp}${einsteiger ? ', Einsteiger' : ''}: ${e.map(x => x.opts.intensitaet)} statt ${soll}`);
+  }
+  // Laufenden Plan ändern: Vergangenes bleibt, auch über zwei Änderungen; ab heute 48 h
+  for (const tage of KOMBIS) for (const ziel of Object.keys(ZIELE)) for (let n = 7; n < 14; n++) for (const fein of [{ langTag: tage[0] }, { regTag: tage.at(-1), regDauer: 45 }, { locker: 90 }]) {
+    const alt = planAnlegen({ ...basis, tage, ziel, ftp: 220, heute: START });
+    const eins = planAendern(alt, { ...basis, tage, ziel, fein }, tag(n));
+    const zwei = planAendern(eins, { ...basis, tage, ziel, fein: { regTag: 'aus', langTag: tage[1] } }, tag(n + 1));
+    const abstand = (p, bis) => { let l = -99; for (let i = 0; i < bis; i++) if (istHart(einheitAm(p, tag(i), 220))) { if (i - l < 2) return false; l = i; } return true; };
+    const name = `Fein ändern ${kurz(tage)} ${ziel} Tag ${n} ${JSON.stringify(fein)}`;
+    const gleich = (a, b, bis) => [...Array(bis).keys()].every(i => JSON.stringify(einheitAm(a, tag(i), 220)) === JSON.stringify(einheitAm(b, tag(i), 220)));
+    if (!gleich(alt, eins, n)) fehler.push(`${name}: Vergangenheit umbewertet`);
+    if (!gleich(eins, zwei, n + 1)) fehler.push(`${name}: zweite Änderung bewertet Vergangenes um`);
+    if (!abstand(eins, 28) || !abstand(zwei, 28)) fehler.push(`${name}: harte Einheiten zu nah`);
+    // Zurück auf Standard: ab heute wieder wie ohne, Feld weg
+    if ('fein' in planAendern(eins, { ...basis, tage, ziel, fein: null }, tag(n + 2))) fehler.push(`${name}: Zurücksetzen lässt Reste`);
+  }
+  // Eigene Änderungen der Woche: bleiben bei gleicher Verteilung, entfallen bei anderer
+  const alt = mitAnpassung(planAnlegen({ ...basis, ftp: 220, heute: START }), tag(7), { art: 'auslassen', datum: tagIso(tag(11)) });
+  if (!planAendern(alt, { ...basis, fein: { locker: 90 } }, tag(9)).anpassungen?.[tagIso(tag(7))]) fehler.push('Fein: Intensität löscht eigene Änderungen');
+  if (planAendern(alt, { ...basis, fein: { langTag: 0 } }, tag(9)).anpassungen?.[tagIso(tag(7))]) fehler.push('Fein: andere Verteilung behält alte Änderungen');
+  // Ohne Angabe behält der Plan seine Feineinstellung
+  if (planAendern(planAnlegen({ ...basis, ftp: 220, heute: START, fein: { locker: 90 } }), basis, tag(9)).fein?.locker !== 90) fehler.push('Fein: geht beim Ändern verloren');
+}
+// „Als Regeneration fahren": alles außer Test und Regeneration, mit der eigenen Dauer
+{
+  const plan = planAnlegen({ tage: [0, 1, 3, 4, 6], dauer: 45, ftp: 220, laenge: null, fein: { regDauer: 45 }, heute: START });
+  for (const w of [1, 3]) for (const t of wocheAb(plan, tag(w * 7), 220).filter(x => x.einheit)) {
+    const p = mitAnpassung(plan, tag(w * 7), { art: 'regeneration', datum: t.datum });
+    const e = wocheMitAnpassungen(p, tag(w * 7), 220).find(x => x.datum === t.datum).einheit;
+    if (!kannRegeneration(t.einheit)) { if (e.typ !== t.einheit.typ || e.variante) fehler.push(`Regeneration ersetzt ${t.einheit.typ}`); continue; }
+    if (e.typ !== 'R' || e.programmId !== 'recovery' || e.opts.dauer !== 45 || istHart(e) || e.variante !== 'leichter' || !e.statt || e.ref !== t.einheit.ref) fehler.push(`Als Regeneration: ${JSON.stringify(e)}`);
+    if (!erledigtDurch(e, [{ start: ausTag(t.datum), dauer: 1500, planRef: e.ref, programmId: 'recovery' }])) fehler.push('Als Regeneration gefahren gilt nicht als erledigt');
+  }
+  // Nach „Leichter" steht weiter die ursprüngliche Einheit als Ersatz-Info
+  const hart = wocheAb(plan, tag(7), 220).find(t => istHartArt(t.einheit));
+  const beide = ['leichter', 'regeneration'].reduce((p, art) => mitAnpassung(p, tag(7), { art, datum: hart.datum }), plan);
+  const e = wocheMitAnpassungen(beide, tag(7), 220).find(t => t.datum === hart.datum).einheit;
+  if (e.typ !== 'R' || !/VO2|HIIT|Sprint|Schwelle/.test(e.statt)) fehler.push(`Leichter, dann Regeneration: statt ${e.statt}`);
+}
+if (FEIN_WAHL.locker.some(l => l > 105)) fehler.push('Lockere Intensität über 105 %');
+console.log(`Feineinstellung: ${feinFaelle} Fälle geprüft`);
 
 const eindeutig = [...new Set(fehler)];
 console.log(eindeutig.length
