@@ -98,6 +98,12 @@ try {
   await b.ev(`document.querySelector('#set-ftp').value = 248`);
   await speichern();
   soll('Speichern übernimmt FTP 248', await bis(ftp, 248), 248);
+  await einstellungen();
+  const gewicht = () => b.ev(`import('./js/storage.js').then(m => m.getSettings()).then(s => s.gewichtKg)`);
+  soll('Gewichtsfeld zeigt Standard 75 kg', await b.ev(`document.querySelector('#set-gewicht').value`), '75');
+  await b.ev(`document.querySelector('#set-gewicht').value = 82.4`);
+  await speichern();
+  soll('Speichern übernimmt Fahrergewicht 82,4 kg', await bis(gewicht, 82.4), 82.4);
   // returnValue vom Speichern darf beim nächsten Zurück nicht noch einmal speichern
   await einstellungen();
   soll('returnValue beim Öffnen leer', await b.ev(`document.querySelector('#dlg-settings').returnValue`), '');
