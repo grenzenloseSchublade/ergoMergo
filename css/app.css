@@ -917,8 +917,14 @@ button:disabled { cursor: default; }
 .d-stats .zonen { flex-basis: 100%; }
 .d-stats span { color: var(--ink2); font-size: var(--text-md); }
 .d-stats b { color: var(--ink); font-size: var(--text-lg); }
+.d-stats small, .bw-reihe small { color: var(--ink3); font-size: var(--text-sm); }
 .d-stats .hf b { color: var(--hr-line); }   /* zugleich Legende der HF-Kurve */
 #detail-chart { width: 100%; height: 180px; background: var(--surface); border-radius: var(--radius-m); }
+.d-bestwerte { margin-top: var(--abstand-4); }
+.d-bestwerte .hint { margin: var(--abstand-1) 0 0; }
+.bw-reihe { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--abstand-2); margin-top: var(--abstand-1); font-variant-numeric: tabular-nums; }
+.bw-reihe span { display: grid; color: var(--ink2); font-size: var(--text-md); }
+.bw-reihe b { color: var(--ink); font-size: var(--text-lg); }
 .compliance { margin-top: var(--abstand-3); }
 .compliance summary { padding: var(--abstand-2) var(--abstand-3); cursor: pointer; font-size: var(--text-md); }
 .compliance table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
@@ -1016,6 +1022,8 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   background: var(--surface); border: 1px solid var(--line); color: var(--ink2);
   border-radius: var(--radius-pill); padding: var(--abstand-15) var(--abstand-3); font-size: var(--text-sm); min-height: var(--tippflaeche);
 }
+.gl:has(+ .gl-hinweis:not([hidden])) { margin-bottom: var(--abstand-1); }
+.gl-hinweis { margin: 0 0 var(--abstand-4); text-align: center; }
 .gl .zusatz { padding: var(--abstand-1) var(--abstand-25); }
 
 /* Geräte-Zustand — EINE Regel für Home-Leiste und Statusleiste der Fahrt

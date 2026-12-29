@@ -152,6 +152,7 @@ const tastenMap = v => objekt(v) ? Object.fromEntries(Object.entries(v)
 export const EINSTELLUNGEN = {
   ftp: { std: 0, pruefe: ganz(0, 500) },
   gewichtKg: { std: 75, pruefe: dezimal(30, 200) },
+  gewichtEigen: { std: false, pruefe: jaNein },                 // selbst eingetragen? Nur dann gibt es W/kg (eigenesGewicht in metrics.js)
   wattSchritt: { std: 10, pruefe: ganz(1, 50) },
   maxWatt: { std: 400, pruefe: ganz(100, 1000) },
   startWatt: { std: 100, pruefe: ganz(20, 300) },

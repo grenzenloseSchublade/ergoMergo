@@ -302,7 +302,7 @@ export class Session extends EventTarget {
       seed: this.seed,
       planRef: plan?.ref ?? null, plan,
       ftp: this.settings.ftp || null,
-      gewichtKg: this.settings.gewichtKg ?? 75,
+      gewichtKg: this.settings.gewichtKg ?? 75, gewichtEigen: this.settings.gewichtEigen === true,
       akkuProStunde: this.akkuProStunde ?? null,
       programmEndeBei: this.programmEndeBei,   // Detail-Graph: Ausfahr-Bereich absetzen
       final, distanzModell: 1, ...this.stats(),

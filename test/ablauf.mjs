@@ -87,6 +87,16 @@ try {
   soll('Zurück schließt Overlay, bleibt in der Fahrt', [await offen(b, 'dlg-graph'), await bildschirm()].join(), 'false,detail');
   await nach(() => b.klick('#btn-back', 0), 'home');
 
+  // --- W/kg in der Fahrt: nur mit eingetragenem Gewicht ---
+  const einheit = () => b.ev(`document.querySelector('#m-watt-einheit').textContent`);
+  await b.geh(srv.url + '?demo=programm', 2500);
+  soll('Fahrt ohne Gewicht: nur Watt', await einheit(), 'Watt');
+  await b.ev(`import('./js/storage.js').then(m => m.setSettings({ gewichtKg: 80, gewichtEigen: true }))`);
+  await b.geh(srv.url + '?demo=programm', 2500);
+  soll('Fahrt mit Gewicht: W/kg passt zur Wattzahl', await b.ev(`(() => { const w = document.querySelector('#m-watt').textContent; return document.querySelector('#m-watt-einheit').textContent === 'Watt · ' + (w / 80).toFixed(1).replace('.', ',') + ' W/kg'; })()`), true);
+  await b.ev(`import('./js/storage.js').then(m => m.setSettings({ gewichtKg: 75, gewichtEigen: false }))`);
+  await b.geh(srv.url, 1500);
+
   // --- Einstellungen: Zurück verwirft, Speichern übernimmt ---
   const einstellungen = () => b.klick('#btn-settings', 600);
   const speichern = async () => { await b.ev(`document.querySelector('#dlg-settings button.primary').click()`); await bis(() => offen(b, 'dlg-settings'), false); };
@@ -100,8 +110,10 @@ try {
   soll('Speichern übernimmt FTP 248', await bis(ftp, 248), 248);
   await einstellungen();
   const gewicht = () => b.ev(`import('./js/storage.js').then(m => m.getSettings()).then(s => s.gewichtKg)`);
-  soll('Gewichtsfeld zeigt Standard 75 kg', await b.ev(`document.querySelector('#set-gewicht').value`), '75');
-  await b.ev(`document.querySelector('#set-gewicht').value = 82.4`);
+  const ftpWkg = () => b.ev(`document.querySelector('#ftp-wkg').textContent`);
+  soll('Gewicht nie eingetragen (Speichern ändert das nicht): Feld leer, kein W/kg', [await b.ev(`document.querySelector('#set-gewicht').value`), await ftpWkg()].join('|'), '|Für W/kg fehlt noch dein Gewicht.');
+  await b.ev(`(() => { const g = document.querySelector('#set-gewicht'); g.value = 82.4; g.dispatchEvent(new Event('input')); })()`);
+  soll('W/kg zur FTP folgt dem Feld', await ftpWkg(), 'Das sind 3,0 W/kg.');
   await speichern();
   soll('Speichern übernimmt Fahrergewicht 82,4 kg', await bis(gewicht, 82.4), 82.4);
   // Ältere Fahrt (Trainer-Distanz) öffnen: keine neuen Kilometer, kein Modell-Vermerk
@@ -1154,8 +1166,14 @@ try {
   await b.ev(`__lk.R.gatt.disconnect()`); await sleep(300);
   await tippChip('Trennen');
   soll('Lenker: Trennen bei 1/2', [await lenker(), await b.ev(`__lk.L.gatt.connected`)].join(' · '), 'gemerkt L:links+R:rechts aus/aus · false');
+  const startHinweis = () => b.ev(`(() => { const p = document.querySelector('#geraete-hinweis'); return p.hidden ? '' : p.textContent; })()`);
+  soll('Start-Hinweis: gemerkte Pads verbinden sich bei der Fahrt von selbst', await startHinweis(), 'Beim Start der Fahrt verbinden sich von selbst: Lenker (2 Pads). Geräte vorher wecken.');
+  await b.ev(`__lk.sicher = __lk.bekannt; __lk.bekannt = []; __lk.g.dispatchEvent(new Event('change'))`); await sleep(300);
+  soll('Start-Hinweis: Chrome kennt die Pads nicht mehr → antippen', await startHinweis(), 'Vor der Fahrt hier antippen und auswählen: Lenker (2 Pads).');
+  await b.ev(`__lk.bekannt = __lk.sicher; __lk.g.dispatchEvent(new Event('change'))`); await sleep(300);
   await tippChip('Lenker (2 Pads)');
   soll('Lenker: ein Tipp verbindet beide gemerkten Pads', await lenker(), 'verbunden L:links+R:rechts verbunden/verbunden');
+  soll('Start-Hinweis: alles verbunden → weg', await startHinweis(), '');
   // Ohne dauerhafte Berechtigung: tote Einträge früherer Sitzungen räumen den Platz
   await b.ev(`(async () => { __lk.g.trenne('controller'); __lk.bekannt = []; __lk.wahl = __lk.L;
     await __lk.st.setSetting('geraete', { controller: [{ id: 'alt1', name: 'Zwift Ride' }, { id: 'alt2', name: 'Zwift Ride' }] });

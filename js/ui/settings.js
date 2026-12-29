@@ -11,7 +11,8 @@ const ZAHLFELDER = { '#set-ftp': 'ftp', '#set-gewicht': 'gewichtKg', '#set-schri
   '#set-puls': 'pulsGrenze' };
 const SCHALTER = { '#set-sprache': 'sprachansagen', '#set-ton': 'tonAn', '#set-glut': 'glut', '#set-zwo': 'zwoImport',
   '#set-halten-tasten': 'haltenTasten', '#set-halten-paddles': 'haltenPaddles' };
-import { esc, dateiStempel } from '../format.js';
+import { esc, dateiStempel, fmtWkg } from '../format.js';
+import { eigenesGewicht } from '../metrics.js';
 import { geraeteManager, kannMerken, eintraegeVon } from '../ble/geraete.js';
 import { tastenName, tasteInfo } from '../ble/zwift-controller.js';
 import { lenkerKarte, zeigeBelegung } from './lenker-karte.js';
@@ -144,6 +145,16 @@ export async function openSettings({ nachSpeichern } = {}) {
   zeigeMap(s.controllerMap);
   $('#btn-map-lernen').onclick = () => lerneTasten(zeigeMap);
   for (const [id, k] of Object.entries(ZAHLFELDER)) $(id).value = s[k];
+  // Gewicht nie eingetragen = leeres Feld (Platzhalter 75). W/kg zur FTP folgt
+  // beiden Feldern schon beim Tippen
+  $('#set-gewicht').value = eigenesGewicht(s) ?? '';
+  const zeigeFtpWkg = () => {
+    const ftp = Number($('#set-ftp').value), kg = Number($('#set-gewicht').value);
+    $('#ftp-wkg').textContent = !(ftp > 0) ? 'Für W/kg fehlt noch die FTP.'
+      : kg >= 30 ? `Das sind ${fmtWkg(ftp, kg)}.` : 'Für W/kg fehlt noch dein Gewicht.';
+  };
+  $('#set-ftp').oninput = $('#set-gewicht').oninput = zeigeFtpWkg;
+  zeigeFtpWkg();
   // Pulsgrenze aus = leeres Feld („aus" als Platzhalter). Darunter zur
   // Orientierung der höchste Puls aus den gespeicherten Fahrten — wird nie
   // automatisch übernommen; ohne Fahrten mit Puls kein Hinweis
@@ -194,6 +205,7 @@ export async function openSettings({ nachSpeichern } = {}) {
     const neu = {};
     for (const [id, k] of Object.entries(ZAHLFELDER))
       neu[k] = pruefeEinstellung(k, Number($(id).value) || EINSTELLUNGEN[k].std);
+    neu.gewichtEigen = Number($('#set-gewicht').value) > 0;
     for (const [id, k] of Object.entries(SCHALTER)) neu[k] = $(id).checked;
     neu.haltenTempo = pruefeEinstellung('haltenTempo', dlg.querySelector('[name="halten-tempo"]:checked')?.value)
       ?? EINSTELLUNGEN.haltenTempo.std;

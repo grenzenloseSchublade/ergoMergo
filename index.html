@@ -95,6 +95,7 @@
     <!-- Geräte-Leiste: koppeln/verbinden VOR der Fahrt, Verbindungen bleiben
          über Fahrten bestehen (Fassade: js/ble/geraete.js GeraeteManager) -->
     <div class="gl" id="geraete-leiste" aria-label="Geräte"></div>
+    <p class="hint gl-hinweis" id="geraete-hinweis" hidden></p>
     <details class="rubrik" id="rubrik-workouts" open>
       <summary class="listhead">Nach FTP <span class="listhead-zusatz">· Dauer &amp; Typ wählbar</span></summary>
       <div class="tiles-programme" id="workout-tiles"></div>
@@ -143,7 +144,7 @@
       <div class="metric metric-power">
         <span class="label">Leistung</span>
         <span class="value" id="m-watt">0</span>
-        <span class="unit">Watt</span>
+        <span class="unit" id="m-watt-einheit">Watt</span>
       </div>
       <div class="metric metric-target">
         <span class="label">Ziel</span>
@@ -266,6 +267,7 @@
   <p class="d-programm" id="d-programm"><span id="d-programm-name"></span><span class="d-plan" id="d-plan" hidden><span class="plan-marke">Plan</span><span id="d-plan-text"></span></span></p>
   <div class="d-stats" id="d-stats"></div>
   <canvas id="detail-chart"></canvas>
+  <div class="d-bestwerte" id="d-bestwerte"></div>
   <div id="d-compliance"></div>
   <div class="d-actions">
     <button id="btn-tcx">TCX exportieren</button>
@@ -389,10 +391,13 @@
   <form method="dialog">
     <h2>Einstellungen</h2>
     <div class="dlg-fields">
-      <label>FTP (Watt, 0 = unbekannt)<input type="number" id="set-ftp" min="0" max="500" step="1"></label>
       <div class="feld-hinweis">
-        <label>Fahrergewicht (kg)<input type="number" id="set-gewicht" min="30" max="200" step="0.1" aria-describedby="gewicht-hinweis"></label>
-        <p class="hint" id="gewicht-hinweis">Für die Kilometer: Die App berechnet sie aus Watt und Gewicht, auf flacher Strecke ohne Wind und mit 10 kg für Rad und Ausrüstung. Frühere Fahrten bleiben unverändert.</p>
+        <label>FTP (Watt, 0 = unbekannt)<input type="number" id="set-ftp" min="0" max="500" step="1" aria-describedby="ftp-wkg"></label>
+        <p class="hint" id="ftp-wkg"></p>
+      </div>
+      <div class="feld-hinweis">
+        <label>Fahrergewicht (kg)<input type="number" id="set-gewicht" min="30" max="200" step="0.1" placeholder="75" aria-describedby="gewicht-hinweis"></label>
+        <p class="hint" id="gewicht-hinweis">Für W/kg und Kilometer (flach, ohne Wind, plus 10 kg für Rad und Ausrüstung). Leer: Kilometer mit 75 kg, kein W/kg. Gilt ab der nächsten Fahrt.</p>
       </div>
       <label>Wattschritt für ±<input type="number" id="set-schritt" min="1" max="50" step="1"></label>
       <label>Obergrenze (Watt)<input type="number" id="set-max" min="100" max="1000" step="1"></label>

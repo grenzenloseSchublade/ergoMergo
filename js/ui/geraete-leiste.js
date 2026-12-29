@@ -37,14 +37,35 @@ export function zeichneGeraeteLeiste() {
   return glKette;
 }
 
+// Was beim Fahrtstart mit noch nicht verbundenen Geräten passiert: gemerkte, die
+// Chrome noch kennt, verbinden sich von selbst. Bei den anderen braucht es den
+// Tipp hier — nur der Trainer öffnet beim Start selbst die Geräteauswahl
+async function zeichneStartHinweis(offen) {
+  const vonSelbst = [], antippen = [];
+  for (const { rolle, label } of offen) {
+    const bekannt = new Set((await geraeteManager.autorisiert(rolle)).map(e => e.id));
+    const fehlend = await geraeteManager.offene(rolle);
+    if (fehlend.length && fehlend.every(e => bekannt.has(e.id))) vonSelbst.push(label);
+    else if (rolle !== 'trainer') antippen.push(label);
+  }
+  const p = $('#geraete-hinweis');
+  p.textContent = [
+    vonSelbst.length ? `Beim Start der Fahrt verbinden sich von selbst: ${vonSelbst.join(', ')}. Geräte vorher wecken.` : '',
+    antippen.length ? `Vor der Fahrt hier antippen und auswählen: ${antippen.join(', ')}.` : '',
+  ].filter(Boolean).join(' ');
+  p.hidden = !p.textContent;
+}
+
 async function zeichneGeraeteLeisteInner() {
   const wrap = $('#geraete-leiste');
   if (!wrap) return;
   const geraete = (await getSettings()).geraete;
   const frag = document.createDocumentFragment();
+  const offen = [];
   for (const [rolle, label] of GL_ROLLEN) {
     const eintraege = eintraegeVon(geraete, rolle);
     const status = await geraeteManager.status(rolle);
+    if (status === 'gemerkt' || status === 'teilweise') offen.push({ rolle, label: eintraege.length === 2 ? `${label} (2 Pads)` : label });
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.dataset.zustand = status;
@@ -66,6 +87,7 @@ async function zeichneGeraeteLeisteInner() {
     // Ein Pad fehlt: der Chip verbindet nach, getrennt wird daneben
     if (status === 'teilweise') frag.append(zusatz('Trennen', `${label} trennen`, 'gemerkt', () => trenne(rolle, label)));
   }
+  await zeichneStartHinweis(offen);
   wrap.replaceChildren(frag);
 }
 geraeteManager.addEventListener('change', zeichneGeraeteLeiste);

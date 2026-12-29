@@ -72,6 +72,19 @@ export function besteDauerleistung(samples, count, fenster = 60) {
   return Math.round(best / fenster);
 }
 
+// Bestwerte einer Fahrt: beste durchgehende 1, 5 und 20 Minuten (gefahrene
+// Watt, nicht das Ziel). Zeiten, die länger als die Fahrt sind, fehlen
+const BESTZEITEN_MIN = [1, 5, 20];
+export const bestwerte = (samples, count) => BESTZEITEN_MIN.filter(min => count >= min * 60)
+  .map(min => ({ min, watt: besteDauerleistung(samples, count, min * 60) }));
+
+// Gewicht für W/kg aus Einstellungen oder Fahrt — null, solange nur der
+// Standard von 75 kg gilt: der reicht für die Kilometer, W/kg wäre damit
+// falsch. Ein anderer Wert als 75 ist immer selbst eingetragen (v3.8 kannte
+// gewichtEigen noch nicht); Fahrten vor v3.8 haben kein Gewicht
+export const eigenesGewicht = ({ gewichtKg, gewichtEigen } = {}) =>
+  gewichtKg > 0 && (gewichtEigen || gewichtKg !== 75) ? gewichtKg : null;
+
 // Distanz als Integral der gespeicherten Geschwindigkeit (Feld 5, kmh×10, 1 Sample = 1 s),
 // dieselbe Rechnung wie im TCX-Export. Neue Fahrten speichern dort die
 // Modellgeschwindigkeit (distanzModell 1), ältere die des Trainers — die

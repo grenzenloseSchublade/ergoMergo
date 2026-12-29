@@ -26,6 +26,9 @@ export function dateiStempel(d = new Date()) {
   return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}-${z(d.getMinutes())}`;
 }
 
+// Watt pro Kilo mit einer Nachkommastelle — genauer misst kein Trainer
+export const fmtWkg = (watt, kg) => `${fmtKm(watt / kg)} W/kg`;
+
 export function fmtKm(km) {
   // Nur Zahlen formatieren — landet in innerHTML, ein String käme sonst ungefiltert durch
   return (Number.isFinite(km) ? km : 0).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });

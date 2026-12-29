@@ -6,8 +6,8 @@ import { toastOk } from './toast.js';
 import { toTCX, download, tcxDateiname } from '../export.js';
 import { drawSessionChart, beobachte } from './chart.js';
 import { zeigeGraphOverlay } from './overlay.js';
-import { fmtTime, fmtKm } from '../format.js';
-import { effektiveFtp } from '../metrics.js';
+import { fmtTime, fmtKm, fmtWkg } from '../format.js';
+import { effektiveFtp, bestwerte, eigenesGewicht } from '../metrics.js';
 import { planBeschreibung } from '../plan.js';
 import { zonenBalken, ergaenzeKennwerte, programmEndeVon } from './list.js';
 
@@ -50,6 +50,18 @@ function complianceHtml(samples, count, programmEnde) {
     <tbody>${zeilen}</tbody></table></details>`;
 }
 
+// Bestwerte 1/5/20 min in Watt und W/kg; ohne Gewicht steht statt W/kg der Grund
+function bestwerteHtml(samples, count, kg, gewichtFehlt) {
+  const werte = bestwerte(samples, count);
+  if (!werte.length) return '';
+  return `<h2 class="gruppe-titel">Beste Minuten am Stück</h2>
+    <div class="bw-reihe">${werte.map(({ min, watt }) =>
+      `<span>${min} min <b>${watt} W</b>${kg ? `<small>${fmtWkg(watt, kg)}</small>` : ''}</span>`).join('')}</div>
+    ${kg ? '' : `<p class="hint">${gewichtFehlt
+      ? 'Für W/kg dein Gewicht in den Einstellungen eintragen. Es gilt ab der nächsten Fahrt.'
+      : 'Ohne W/kg: Bei dieser Fahrt war noch kein Gewicht eingetragen.'}</p>`}`;
+}
+
 // demo: mitgelieferte Samples (?demo=fahrt/fahrten) — nichts wird gelesen,
 // gespeichert, gelöscht oder hochgeladen. Liefert eine Aufräumfunktion.
 export async function renderDetail(root, session, onClose, { demo = null } = {}) {
@@ -68,17 +80,19 @@ export async function renderDetail(root, session, onClose, { demo = null } = {})
 
   // Ø/max beziehen sich aufs Programm, sobald danach ausgefahren wurde
   const imProgramm = session.ausgefahrenSek > 0 ? ' (Programm)' : '';
+  const kg = eigenesGewicht(session);
+  const wkg = watt => kg && watt ? ` <small>${fmtWkg(watt, kg)}</small>` : '';
   const stats = [
-    ['Dauer', fmtTime(session.dauer)], [`Ø${imProgramm}`, `${session.avgW} W`], ['max', `${session.maxW} W`],
+    ['Dauer', fmtTime(session.dauer)], [`Ø${imProgramm}`, `${session.avgW} W`, '', wkg(session.avgW)], ['max', `${session.maxW} W`],
     ['Arbeit', `${session.kJ} kJ`], ['Ø Kadenz', `${session.avgRpm} rpm`],
   ];
   if (session.km) stats.push([session.distanzModell ? 'Virt. Distanz' : 'Distanz', `${fmtKm(session.km)} km`]);
-  if (session.np) stats.push(['NP', `${session.np} W`]);
+  if (session.np) stats.push(['NP', `${session.np} W`, '', wkg(session.np)]);
   if (session.if) stats.push(['IF', session.if], ['TSS', session.tss]);
   if (session.hrAvg) stats.push(['Ø HF', `${session.hrAvg} bpm`, 'hf'], ['max HF', `${session.hrMax} bpm`, 'hf']);
   if (session.akkuProStunde) stats.push(['Akku', `≈ ${session.akkuProStunde} %/h`]);
   root.querySelector('#d-stats').innerHTML =
-    stats.map(([k, v, cls]) => `<span${cls ? ` class="${cls}"` : ''}>${k} <b>${v}</b></span>`).join('')
+    stats.map(([k, v, cls, zusatz = '']) => `<span${cls ? ` class="${cls}"` : ''}>${k} <b>${v}</b>${zusatz}</span>`).join('')
     + zonenBalken(session.zonenSek, 8);
 
   let aufraeumen = () => {};
@@ -92,6 +106,8 @@ export async function renderDetail(root, session, onClose, { demo = null } = {})
     aufraeumen = beobachte(canvas, zeichne);   // Drehen: neu zeichnen
   }
 
+  root.querySelector('#d-bestwerte').innerHTML =
+    data ? bestwerteHtml(data.samples, data.count, kg, !eigenesGewicht(settings)) : '';
   root.querySelector('#d-compliance').innerHTML =
     data ? complianceHtml(data.samples, data.count, programmEndeVon(session)) : '';
 

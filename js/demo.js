@@ -134,7 +134,7 @@ function demoFahrt({ id, start, programm, ziele, programmEndeBei = null, ftp, ge
   // Metadaten in derselben Form wie Session.save()
   const session = {
     id, start, programm: programm.name, programmId: programm.id ?? null, seed: null,
-    ftp: ftp || null, gewichtKg, distanzModell: 1, akkuProStunde: null,
+    ftp: ftp || null, gewichtKg, gewichtEigen: true, distanzModell: 1, akkuProStunde: null,
     programmEndeBei, final: true, ...fahrtStats(samples, count, programmEndeBei, ftp),
   };
   return { session, data: { samples, count } };

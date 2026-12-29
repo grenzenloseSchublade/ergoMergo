@@ -1,5 +1,7 @@
 # ergoMergo
 
+**Deutsch** · [English](README.en.md)
+
 **Zwei Taps bis zum Treten.** ergoMergo macht aus einem Wahoo KICKR (oder jedem
 FTMS-Smarttrainer) ein wattgesteuertes Ergometer — direkt im Browser, ohne Zwift,
 ohne Abo, ohne Konto, ohne virtuelle Welt. Trainer per Bluetooth verbinden,
@@ -62,7 +64,7 @@ dem Gerät.
 | Fahrbildschirm | Live-Graph mit Programmprofil und Positionscursor, Blocksteuerung (überspringen/zurück/+30 s), Kadenz-Zielbereiche, Fokus-Modus (Tap auf Werte oder Graph kippt die Gewichtung), LED-Statuszeile, Gerätezustand oben links, Bild-in-Bild (Experiment) |
 | Ansagen & Töne | Countdown vor jedem Wechsel, unterscheidbare Signale für härter/leichter (Dur-Dreiklang rauf bzw. Töne abwärts), Sprachansagen aus vorgerenderten Audio-Bausteinen (im Hintergrund siehe [Grenze](#grenze-app-im-hintergrund)) |
 | Geräte | Trainer, Herzfrequenz-Gurt, Zwift Click/Ride; Tasten frei belegbar per Lern-Modus; Schnellverbindung ohne Geräteauswahl (mit Chrome-Flag) |
-| Auswertung | Dauer, Ø/max/NP, IF/TSS, HF, virtuelle Distanz (aus Leistung und Fahrergewicht, flach und windstill; Fahrten vor dieser Umstellung behalten die Trainer-Distanz), Zeit in Zonen, Soll/Ist-Vergleich pro Block, Wochenbilanz, TCX-Export, Akkuverbrauch pro Fahrt |
+| Auswertung | Dauer, Ø/max/NP, IF/TSS, HF, virtuelle Distanz (aus Leistung und Fahrergewicht, flach und windstill; Fahrten vor dieser Umstellung behalten die Trainer-Distanz), W/kg und beste 1, 5 und 20 Minuten (W/kg nur mit eingetragenem Gewicht), Zeit in Zonen, Soll/Ist-Vergleich pro Block, Wochenbilanz, TCX-Export, Akkuverbrauch pro Fahrt |
 | Plattform | Installierbare PWA, offlinefähig, alles lokal in IndexedDB — kein Server, keine Cloud; Demo-Modus ohne Trainer (Button auf dem Startbildschirm) |
 
 Was sich je Version geändert hat: [CHANGELOG.md](CHANGELOG.md).

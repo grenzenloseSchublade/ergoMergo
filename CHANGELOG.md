@@ -2,6 +2,21 @@
 
 Was sich je Version für die Fahrt und die Bedienung geändert hat, die neueste zuerst.
 
+## 3.9
+
+- **W/kg:** Mit eingetragenem Gewicht zeigt die App Watt pro Kilo beim Fahren
+  (nicht im Querformat und im Graph-Fokus), in der Fahrtansicht und in den
+  Einstellungen unter der FTP. So lassen sich Leistungen zwischen Fahrern
+  vergleichen, ohne Konto und ohne Rangliste.
+- **Beste Minuten am Stück:** Die Fahrtansicht nennt die besten 1, 5 und 20
+  Minuten einer Fahrt.
+- **Fahrergewicht:** Das Feld ist leer, bis du dein Gewicht einträgst. Die
+  Kilometer rechnen bis dahin weiter mit 75 kg.
+- **Hinweis zu den Geräten:** Der Startbildschirm sagt, welche Geräte sich beim
+  Start der Fahrt von selbst verbinden und welche du vorher antippen musst.
+- **README auf Englisch:** [README.en.md](README.en.md) mit den wichtigsten
+  deutschen Knöpfen als Glossar. Die App selbst bleibt deutsch.
+
 ## 3.8
 
 - **Plan-Feineinstellung bei Bedarf:** Im Plan-Dialog lassen sich Regeneration,

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Virtuelle Distanz: Modell monoton, Einstellungen geprüft, ältere Fahrten
 // behalten die Distanz aus der Trainer-Geschwindigkeit.
-import { geschwindigkeitKmh, fahrtStats } from '../js/metrics.js';
+import { geschwindigkeitKmh, fahrtStats, bestwerte, eigenesGewicht } from '../js/metrics.js';
 import { FIELDS, pruefeEinstellung } from '../js/storage.js';
 
 const fehler = [];
@@ -25,5 +25,14 @@ const fahrt = kmh => {
 soll('Neue Fahrt: Distanz folgt der Modellgeschwindigkeit', fahrt(basis), v => Math.abs(v - basis) < 0.06);
 soll('Ältere Fahrt: Distanz bleibt die des Trainers', fahrt(21.5), v => v === 21.5);
 
+// Bestwerte: 30 min mit 150 W, darin 5 min mit 250 W und darin 1 min mit 300 W
+const stufen = new Int16Array(1800 * FIELDS);
+for (let k = 0; k < 1800; k++) stufen[k * FIELDS + 1] = k >= 720 && k < 780 ? 300 : k >= 600 && k < 900 ? 250 : 150;
+soll('Bestwerte 1/5/20 min aus gefahrenen Watt', bestwerte(stufen, 1800).map(b => `${b.min}:${b.watt}`).join(), v => v === '1:300,5:260,20:178');
+soll('Bestwerte: zu lange Zeiten fehlen', bestwerte(stufen, 299).map(b => b.min).join(), v => v === '1');
+soll('Bestwerte: unter 1 min keine', bestwerte(stufen, 59).length, v => v === 0);
+soll('W/kg nur mit eigenem Gewicht', [{ gewichtKg: 75 }, { gewichtKg: 75, gewichtEigen: true }, { gewichtKg: 82.4 }, {}].map(eigenesGewicht),
+  v => JSON.stringify(v) === JSON.stringify([null, 75, 82.4, null]));
+
 if (fehler.length) { console.error(`Fehler: ${fehler.join(', ')}`); process.exit(1); }
-console.log('ok — virtuelle Distanz: Modell, Richtung und Einstellungsgrenzen');
+console.log('ok — virtuelle Distanz: Modell, Richtung, Einstellungsgrenzen, Bestwerte und W/kg-Gewicht');

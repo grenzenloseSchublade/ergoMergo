@@ -6,7 +6,7 @@
 // Handler werden ZUGEWIESEN statt angehängt.
 
 import { LiveChart, WorkoutChart, zoneColor, zoneVar, beobachte } from './chart.js';
-import { fmtTime, fmtKm } from '../format.js';
+import { fmtTime, fmtKm, fmtWkg } from '../format.js';
 import * as signal from '../signals.js';
 import { geraeteManager } from '../ble/geraete.js';
 import { OHNE_ERG } from '../ble/ftms.js';
@@ -14,7 +14,7 @@ import { initAnsagen, ansageBlock, ansageFertig, stoppeAnsagen } from '../ansage
 import { PiP } from './pip.js';
 import { getSettings, setSetting } from '../storage.js';
 import { beendeMessung } from '../energie.js';
-import { effektiveFtp, kadenzBereich, ueberPulsGrenze } from '../metrics.js';
+import { effektiveFtp, eigenesGewicht, kadenzBereich, ueberPulsGrenze } from '../metrics.js';
 import { logError } from '../logger.js';
 import { oeffneModal, nachAbbau } from '../navigation.js';
 import { toastErr } from './toast.js';   // nur fürs Fahrtende — danach ist die LED-Zeile weg
@@ -947,6 +947,9 @@ export class RideScreen {
     const el = this.$('#m-watt');
     el.textContent = watt;
     el.style.color = zoneColor(watt, ftp);
+    // W/kg nur mit eingetragenem Gewicht; quer und im Graph-Fokus fehlt die Einheitenzeile
+    const kg = eigenesGewicht(this.settings);
+    this.$('#m-watt-einheit').textContent = kg ? `Watt · ${fmtWkg(watt, kg)}` : 'Watt';
     this.$('#m-target').textContent = s.target;
     // Glut: Zone des Ziels — ruhig, springt nicht mit der Leistung
     this.$('.metrics').style.setProperty('--glut', this.glutAn ? zoneColor(s.target, ftp) : 'transparent');

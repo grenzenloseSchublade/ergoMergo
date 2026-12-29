@@ -48,6 +48,7 @@ export function bereinigeFahrt(s) {
     programmId: text(s.programmId, 64) ?? null, final: s.final === true };
   for (const k of ZAHLEN) if (zahlOk(s[k])) f[k] = s[k]; else if (s[k] === null) f[k] = null;
   if (zahlOk(s.gewichtKg)) f.gewichtKg = pruefeEinstellung('gewichtKg', s.gewichtKg);
+  if (s.gewichtEigen === true) f.gewichtEigen = true;
   if (s.distanzModell === 1) f.distanzModell = 1;
   if (Array.isArray(s.zonenSek) && s.zonenSek.length === 6 && s.zonenSek.every(zahlOk)) f.zonenSek = s.zonenSek;
   if (typeof s.planRef === 'string') f.planRef = s.planRef.slice(0, 32);
@@ -96,6 +97,10 @@ export async function importiereAlles(text_) {
     const p = bereinigeProgramm(roh);
     if (p) await saveProgramm(p); else fehler.push('Programm ungültig');
   }
+  // Sicherung aus v3.8 (Gewicht ohne gewichtEigen): das Merkmal dieses Geräts
+  // gehört nicht zum importierten Gewicht
+  if (Object.hasOwn(data.settings ?? {}, 'gewichtKg') && !Object.hasOwn(data.settings, 'gewichtEigen'))
+    await setSetting('gewichtEigen', false);
   // Einstellungen nur aus dem Schema und mit gültigem Wert; Geräte nie
   for (const [key, value] of Object.entries(data.settings ?? {})) {
     if (EINSTELLUNGEN[key]?.lokal) continue;
